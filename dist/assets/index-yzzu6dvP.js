@@ -575,7 +575,7 @@
         </button>
       </nav>
     `}return``}function v(e){e.querySelectorAll(`.bottom-nav .nav-item`).forEach(e=>{e.addEventListener(`click`,()=>{let t=e.getAttribute(`data-screen`);t&&o.navigate(t)})})}function ce(){let e=o.getState(),t=e.currentDealer||{id:`DLR-000123`,showroomName:`ABC Motors`,city:`New Delhi`},n=e.vehicles.filter(e=>e.dealerId===t.id||!e.dealerId),r=n.length,i=n.filter(e=>e.status===`Available`).length,a=n.filter(e=>e.status===`Sold`).length,c=e.enquiries.filter(e=>e.dealerId===t.id),l=c.length,u=c.filter(e=>e.status===`New`).length,d=e.testDrives.filter(e=>e.dealerId===t.id).filter(e=>e.status===`Pending`).length,ee=e.notifications.filter(e=>e.forRole===`dealer`&&e.unread&&(!e.dealerId||e.dealerId===t.id)).length;return`
-    <div class="screen-scroll-container">
+    <div class="screen-scroll-container dealer-dashboard-container">
       <!-- Dealer Hero Banner -->
       <div class="dealer-hero">
         <div class="dealer-hero-top">
@@ -734,14 +734,18 @@
         </div>
       </div>
 
-      <!-- Quick Add Banner -->
-      <div style="margin: 0 16px 20px; background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); border-radius: 16px; padding: 18px; color: white; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(249, 115, 22, 0.3);">
-        <div>
-          <h3 style="font-size: 1rem; font-weight: 800; margin-bottom: 2px;">Have a new vehicle in stock?</h3>
-          <p style="font-size: 0.74rem; opacity: 0.9;">Reach 10,000+ local buyers in minutes</p>
+    </div>
+    
+    <!-- Sticky Standby CTA Banner -->
+    <div class="dealer-standby-banner" id="dealer-standby-banner">
+      <div class="dealer-standby-content">
+        <div class="dealer-standby-info">
+          <div class="dealer-standby-title">Have a new vehicle in stock?</div>
+          <div class="dealer-standby-sub">Reach 10,000+ local buyers in minutes</div>
         </div>
-        <button id="quick-add-vehicle-btn" class="btn" style="background: white; color: #ea580c; padding: 8px 16px; font-size: 0.8rem; border-radius: 99px;">
-          + Add Now
+        <button id="quick-add-vehicle-btn" class="dealer-standby-btn" title="Add New Car or Bike">
+          ${s.plus(16)}
+          <span>Add Now</span>
         </button>
       </div>
     </div>
@@ -2682,4 +2686,4 @@
       </main>
     </div>
   `;let a=document.getElementById(`app-viewport`);if(a)switch(r){case`splash`:d(a);break;case`role_select`:te(a);break;case`dealer_login`:re(a);break;case`dealer_register`:g(a);break;case`dealer_dashboard`:le(a);break;case`dealer_add_vehicle`:S(a);break;case`dealer_vehicles`:D(a);break;case`dealer_enquiries`:k(a);break;case`dealer_test_drives`:j(a);break;case`dealer_profile`:fe(a);break;case`dealer_subscription`:P(a);break;case`buyer_login`:me(a);break;case`buyer_register`:ge(a);break;case`buyer_home`:ve(a);break;case`buyer_search`:R(a);break;case`buyer_vehicle_detail`:G(a);break;case`buyer_wishlist`:q(a);break;case`buyer_compare`:X(a);break;case`buyer_profile`:$(a);break;case`notifications`:Ce(a)}Ee()}function Ee(){document.getElementById(`desktop-brand-logo`)?.addEventListener(`click`,()=>{let e=o.getState().role;e===`dealer`?o.navigate(`dealer_dashboard`):e===`buyer`?o.navigate(`buyer_home`):o.navigate(`role_select`)}),document.querySelectorAll(`.desktop-nav-link, .desktop-nav-add-btn`).forEach(e=>{e.addEventListener(`click`,()=>{let t=e.getAttribute(`data-screen`);t&&o.navigate(t)})}),document.getElementById(`desktop-notif-btn`)?.addEventListener(`click`,()=>{o.navigate(`notifications`)}),document.getElementById(`desktop-reset-btn`)?.addEventListener(`click`,()=>{confirm(`Reset CarZoo state to initial sample dealers & listings?`)&&(o.resetToDefaults(),l(`Sample marketplace data restored!`,`success`))})}document.addEventListener(`DOMContentLoaded`,()=>{Te(),o.subscribe(()=>{Te()})});
-//# sourceMappingURL=index-BhWAdam-.js.map
+//# sourceMappingURL=index-yzzu6dvP.js.map

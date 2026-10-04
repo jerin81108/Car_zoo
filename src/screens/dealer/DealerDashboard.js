@@ -26,7 +26,7 @@ export function renderDealerDashboard() {
   const unreadNotifs = state.notifications.filter((n) => n.forRole === 'dealer' && n.unread && (!n.dealerId || n.dealerId === dealer.id)).length;
 
   return `
-    <div class="screen-scroll-container">
+    <div class="screen-scroll-container dealer-dashboard-container">
       <!-- Dealer Hero Banner -->
       <div class="dealer-hero">
         <div class="dealer-hero-top">
@@ -185,14 +185,18 @@ export function renderDealerDashboard() {
         </div>
       </div>
 
-      <!-- Quick Add Banner -->
-      <div style="margin: 0 16px 20px; background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); border-radius: 16px; padding: 18px; color: white; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 14px rgba(249, 115, 22, 0.3);">
-        <div>
-          <h3 style="font-size: 1rem; font-weight: 800; margin-bottom: 2px;">Have a new vehicle in stock?</h3>
-          <p style="font-size: 0.74rem; opacity: 0.9;">Reach 10,000+ local buyers in minutes</p>
+    </div>
+    
+    <!-- Sticky Standby CTA Banner -->
+    <div class="dealer-standby-banner" id="dealer-standby-banner">
+      <div class="dealer-standby-content">
+        <div class="dealer-standby-info">
+          <div class="dealer-standby-title">Have a new vehicle in stock?</div>
+          <div class="dealer-standby-sub">Reach 10,000+ local buyers in minutes</div>
         </div>
-        <button id="quick-add-vehicle-btn" class="btn" style="background: white; color: #ea580c; padding: 8px 16px; font-size: 0.8rem; border-radius: 99px;">
-          + Add Now
+        <button id="quick-add-vehicle-btn" class="dealer-standby-btn" title="Add New Car or Bike">
+          ${Icons.plus(16)}
+          <span>Add Now</span>
         </button>
       </div>
     </div>
