@@ -1,6 +1,6 @@
 {
-  "name": "AutoHub - Used Car & Bike Marketplace",
-  "short_name": "AutoHub",
+  "name": "CarZoo - Used Car & Bike Marketplace",
+  "short_name": "CarZoo",
   "description": "India's trusted second-hand car and bike showroom marketplace.",
   "start_url": "/",
   "display": "standalone",
