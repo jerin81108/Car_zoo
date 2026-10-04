@@ -1,0 +1,466 @@
+/* AutoHub Responsive Layout System - Desktop (Laptop) & Android (Mobile) */
+
+#app {
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.autohub-root {
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-app);
+}
+
+.app-viewport {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Base screen scroll container */
+.screen-scroll-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* =======================================================
+   DESKTOP / LAPTOP MODE (Screens > 768px)
+   ======================================================= */
+@media (min-width: 769px) {
+  /* Top Desktop Navigation Header */
+  .desktop-header {
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.02);
+    width: 100%;
+    height: 64px;
+    display: flex;
+    align-items: center;
+  }
+
+  .desktop-nav-container {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 0 20px;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    white-space: nowrap;
+  }
+
+  .desktop-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    user-select: none;
+    text-decoration: none;
+    flex-shrink: 0;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+  }
+
+  .desktop-brand:hover {
+    transform: scale(1.02);
+    opacity: 0.95;
+  }
+
+  .desktop-brand-img {
+    height: 42px;
+    max-height: 42px;
+    width: auto;
+    object-fit: contain;
+    display: block;
+  }
+
+  .desktop-brand-tag {
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 3px 8px;
+    border-radius: 99px;
+    background: #f1f5f9;
+    color: var(--text-muted);
+  }
+
+  .desktop-brand-tag.dealer {
+    background: #fff7ed;
+    color: #ea580c;
+  }
+
+  .desktop-brand-tag.buyer {
+    background: #eff6ff;
+    color: #2563eb;
+  }
+
+  /* Center Navigation Group */
+  .desktop-nav-center-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  /* Modern Segmented Pill Nav Bar (No Wrapping) */
+  .desktop-nav-pillbar {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: #f1f5f9;
+    padding: 3px 4px;
+    border-radius: 99px;
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    white-space: nowrap;
+    flex-wrap: nowrap;
+  }
+
+  .desktop-nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 99px;
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    font-family: inherit;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .desktop-nav-link:hover {
+    color: #0f172a;
+    background: rgba(255, 255, 255, 0.8);
+  }
+
+  .desktop-nav-link.active {
+    color: var(--primary);
+    background: #ffffff;
+    font-weight: 700;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  .desktop-nav-badge {
+    background: #ef4444;
+    color: #ffffff;
+    font-size: 0.62rem;
+    font-weight: 800;
+    border-radius: 99px;
+    padding: 1px 5px;
+    line-height: 1.2;
+    margin-left: 2px;
+  }
+
+  /* Primary Action Highlight (Add Vehicle) */
+  .desktop-nav-add-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 14px;
+    border-radius: 99px;
+    border: 1px solid rgba(249, 115, 22, 0.3);
+    background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+    color: #ffffff;
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 0 2px 6px rgba(234, 88, 12, 0.25);
+    font-family: inherit;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .desktop-nav-add-btn:hover {
+    box-shadow: 0 4px 12px rgba(234, 88, 12, 0.38);
+    transform: translateY(-1px);
+  }
+
+  .desktop-nav-add-btn:active {
+    transform: translateY(1px);
+  }
+
+  .desktop-nav-add-btn.active {
+    outline: 2px solid #ea580c;
+    outline-offset: 1px;
+  }
+
+  /* Right Action Section */
+  .desktop-header-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .desktop-switch-btn {
+    padding: 6px 14px;
+    border-radius: 99px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .desktop-switch-btn.to-dealer {
+    background: #fff7ed;
+    color: #ea580c;
+    border: 1px solid #fed7aa;
+  }
+
+  .desktop-switch-btn.to-dealer:hover {
+    background: #ea580c;
+    color: #ffffff;
+    border-color: #ea580c;
+    box-shadow: 0 4px 10px rgba(234, 88, 12, 0.2);
+    transform: translateY(-1px);
+  }
+
+  .desktop-switch-btn.to-buyer {
+    background: #eff6ff;
+    color: #2563eb;
+    border: 1px solid #bfdbfe;
+  }
+
+  .desktop-switch-btn.to-buyer:hover {
+    background: #2563eb;
+    color: #ffffff;
+    border-color: #2563eb;
+    box-shadow: 0 4px 10px rgba(37, 99, 235, 0.2);
+    transform: translateY(-1px);
+  }
+
+  .desktop-switch-btn.to-buyer:hover {
+    background: #2563eb;
+    color: #fff;
+  }
+
+  /* Desktop Content Container */
+  .screen-scroll-container {
+    max-width: 1240px;
+    margin: 0 auto;
+    width: 100%;
+    padding-bottom: 40px;
+  }
+
+  /* Hide mobile bottom navigation bar on laptop/desktop */
+  .bottom-nav {
+    display: none !important;
+  }
+
+  /* Wide Multi-Column Vehicle Cards Grid */
+  .marketplace-grid {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)) !important;
+    gap: 20px !important;
+    padding: 0 20px 24px !important;
+  }
+
+  /* Dealer 4-Column Stats Grid */
+  .dealer-stats-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+    padding: 0 20px !important;
+    margin-bottom: 24px !important;
+  }
+
+  /* Dealer 4-Column Action Menu Grid */
+  .action-menu-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+    padding: 0 20px !important;
+    margin-bottom: 28px !important;
+  }
+
+  /* Category pills */
+  .category-row {
+    max-width: 700px;
+  }
+
+  /* Vehicle Detail on Desktop */
+  .detail-hero-gallery {
+    max-width: 1200px;
+    margin: 20px auto 0;
+    height: 380px !important;
+    border-radius: var(--radius-xl);
+    overflow: hidden;
+  }
+
+  .detail-content {
+    max-width: 1200px;
+    margin: 0 auto;
+    width: 100%;
+    padding: 24px 20px 60px !important;
+  }
+
+  .detail-sticky-bar {
+    max-width: 1200px;
+    margin: 0 auto;
+    left: 0;
+    right: 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+
+  /* Role Selection on Desktop */
+  .role-select-screen {
+    justify-content: center !important;
+    align-items: center !important;
+    padding: 60px 20px !important;
+    min-height: 80vh !important;
+  }
+
+  .role-cards-container {
+    width: 100%;
+    max-width: 520px;
+  }
+
+  .role-card-item {
+    padding: 26px !important;
+  }
+
+  /* Splash Screen on Desktop */
+  .splash-container {
+    min-height: 85vh;
+    justify-content: center;
+    gap: 48px;
+    max-width: 600px;
+    margin: 40px auto;
+    border-radius: 28px;
+    box-shadow: var(--shadow-xl);
+  }
+
+  .splash-brand-block {
+    margin-top: 0 !important;
+  }
+
+  /* Modal bottom sheets adapt cleanly as centered dialogs on desktop */
+  .modal-backdrop {
+    justify-content: center !important;
+    align-items: center !important;
+  }
+
+  .bottom-sheet {
+    max-width: 560px !important;
+    border-radius: 24px !important;
+    transform: scale(0.95) !important;
+    opacity: 0;
+    transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+
+  .modal-backdrop.open .bottom-sheet {
+    transform: scale(1) !important;
+    opacity: 1;
+  }
+}
+
+/* =======================================================
+   ANDROID / MOBILE MODE (Screens <= 768px)
+   ======================================================= */
+@media (max-width: 768px) {
+  /* Completely hide desktop header on phone */
+  .desktop-header {
+    display: none !important;
+  }
+
+  /* App takes full screen edge-to-edge */
+  #app, .autohub-root, .app-viewport {
+    width: 100vw;
+    height: 100%;
+    min-height: 100dvh;
+  }
+
+  /* Screen container has bottom nav offset on mobile */
+  .screen-scroll-container {
+    width: 100%;
+    padding-bottom: 74px;
+  }
+
+  .screen-scroll-container.no-nav {
+    padding-bottom: 24px;
+  }
+
+  /* Mobile bottom navigation bar */
+  .bottom-nav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 60;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border-light);
+    height: 64px;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Marketplace grid on mobile */
+  .marketplace-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 0 16px 20px;
+  }
+
+  .dealer-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .action-menu-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Material Ripple Effect */
+.ripple {
+  position: relative;
+  overflow: hidden;
+}
+.ripple::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.4);
+  opacity: 0;
+  border-radius: 100%;
+  transform: scale(1, 1) translate(-50%);
+  transform-origin: 50% 50%;
+}
+.ripple:focus:not(:active):after {
+  animation: ripple 0.7s ease-out;
+}
+@keyframes ripple {
+  0% { transform: scale(0, 0); opacity: 0.5; }
+  100% { transform: scale(40, 40); opacity: 0; }
+}
