@@ -106,11 +106,8 @@ export function renderDealerProfile() {
           </button>
         </form>
 
-        <!-- Role Switching / Demo Reset -->
+        <!-- Sign Out -->
         <div style="margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border-light); display: flex; flex-direction: column; gap: 10px;">
-          <button id="dealer-switch-buyer-btn" class="btn btn-outline btn-full" style="font-size: 0.84rem;">
-            Switch to Buyer Marketplace View
-          </button>
           <button id="dealer-full-logout-btn" class="btn btn-outline btn-full" style="color: #dc2626; border-color: rgba(220, 38, 38, 0.3); font-size: 0.84rem;">
             ${Icons.logOut(16)} Sign Out of Showroom
           </button>
@@ -144,12 +141,6 @@ export function attachDealerProfileEvents(container) {
       showToast('Showroom profile updated successfully!', 'success');
     });
   }
-
-  // Switch to Buyer view
-  container.querySelector('#dealer-switch-buyer-btn')?.addEventListener('click', () => {
-    store.setRole('buyer');
-    showToast('Switched to Buyer view!', 'info');
-  });
 
   // Logout
   container.querySelector('#dealer-full-logout-btn')?.addEventListener('click', () => {

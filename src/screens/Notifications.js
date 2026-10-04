@@ -6,7 +6,16 @@ import { showToast } from '../components/Toast.js';
 export function renderNotifications() {
   const state = store.getState();
   const currentRole = state.role;
-  const notifs = state.notifications.filter((n) => !currentRole || n.forRole === currentRole);
+  const notifs = state.notifications.filter((n) => {
+    if (currentRole && n.forRole !== currentRole) return false;
+    if (currentRole === 'dealer' && n.dealerId && state.currentDealer?.id) {
+      return n.dealerId === state.currentDealer.id;
+    }
+    if (currentRole === 'buyer' && n.buyerPhone && state.currentBuyer?.phone) {
+      return n.buyerPhone === state.currentBuyer.phone;
+    }
+    return true;
+  });
   const unreadCount = notifs.filter((n) => n.unread).length;
 
   return `

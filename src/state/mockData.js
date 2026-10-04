@@ -553,6 +553,7 @@ export const INITIAL_NOTIFICATIONS = [
   {
     id: 'notif-001',
     forRole: 'dealer',
+    dealerId: 'DLR-000123',
     title: 'New Customer Enquiry',
     message: 'Rohan Verma enquired about Hyundai Creta SX (O) 2022.',
     time: '2 hours ago',
@@ -562,6 +563,7 @@ export const INITIAL_NOTIFICATIONS = [
   {
     id: 'notif-002',
     forRole: 'dealer',
+    dealerId: 'DLR-000123',
     title: 'Test Drive Request',
     message: 'Sameer Gupta requested a test drive for Hyundai Creta on Oct 5.',
     time: '5 hours ago',
@@ -580,6 +582,7 @@ export const INITIAL_NOTIFICATIONS = [
   {
     id: 'notif-004',
     forRole: 'buyer',
+    buyerPhone: '+91 98450 12345',
     title: 'Test Drive Confirmed! 🚗',
     message: 'ABC Motors has approved your test drive for Tata Nexon EV Max for Oct 4 at 04:00 PM.',
     time: '3 hours ago',

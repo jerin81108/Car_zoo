@@ -11,7 +11,9 @@ export function renderBottomNav(currentScreen) {
   }
 
   if (role === 'dealer') {
-    const newEnquiries = state.enquiries.filter((e) => e.status === 'New').length;
+    const currentDealerId = state.currentDealer?.id;
+    const myEnquiries = (state.enquiries || []).filter((e) => e.dealerId === currentDealerId);
+    const newEnquiries = myEnquiries.filter((e) => e.status === 'New').length;
     return `
       <nav class="bottom-nav">
         <button class="nav-item ${currentScreen === 'dealer_dashboard' ? 'active' : ''}" data-screen="dealer_dashboard">

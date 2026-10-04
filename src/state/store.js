@@ -368,6 +368,7 @@ class Store {
     // Notification for dealer
     this.addNotification({
       forRole: 'dealer',
+      dealerId: newEnquiry.dealerId,
       title: 'New Vehicle Enquiry',
       message: `${newEnquiry.buyerName} enquired about ${newEnquiry.vehicleTitle}.`,
       type: 'enquiry'
@@ -409,6 +410,7 @@ class Store {
     this.state.testDrives.unshift(newTD);
     this.addNotification({
       forRole: 'dealer',
+      dealerId: newTD.dealerId,
       title: 'New Test Drive Request 📅',
       message: `${newTD.buyerName} requested a test drive for ${newTD.vehicleTitle} on ${newTD.requestedDate} at ${newTD.requestedTime}.`,
       type: 'test_drive'

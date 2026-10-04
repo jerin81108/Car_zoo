@@ -7,7 +7,7 @@ import { showToast } from '../../components/Toast.js';
 export function renderDealerEnquiries() {
   const state = store.getState();
   const currentDealer = state.currentDealer || { id: 'DLR-000123' };
-  const enquiries = state.enquiries.filter((e) => e.dealerId === currentDealer.id || !e.dealerId);
+  const enquiries = state.enquiries.filter((e) => e.dealerId === currentDealer.id);
 
   return `
     <div class="screen-scroll-container">

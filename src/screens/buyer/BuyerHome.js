@@ -46,9 +46,6 @@ export function renderBuyerHome() {
               ${Icons.bell(18)}
               ${unreadNotifs > 0 ? `<span class="badge-dot"></span>` : ''}
             </button>
-            <button class="icon-btn" id="buyer-switch-role-btn" title="Switch to Dealer Portal" style="color: #ea580c;">
-              🏪
-            </button>
           </div>
         </div>
 
@@ -229,11 +226,6 @@ export function attachBuyerHomeEvents(container) {
   // Notif
   container.querySelector('#buyer-home-notif-btn')?.addEventListener('click', () => {
     store.navigate('notifications');
-  });
-
-  // Switch role to dealer
-  container.querySelector('#buyer-switch-role-btn')?.addEventListener('click', () => {
-    store.setRole('dealer');
   });
 
   // Category quick filter

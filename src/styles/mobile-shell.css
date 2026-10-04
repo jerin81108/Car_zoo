@@ -56,14 +56,13 @@
   }
 
   .desktop-nav-container {
-    max-width: 1360px;
-    margin: 0 auto;
-    padding: 0 20px;
     width: 100%;
+    max-width: 100%;
+    padding: 0 24px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 14px;
+    gap: 16px;
     white-space: nowrap;
   }
 

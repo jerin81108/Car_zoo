@@ -16,14 +16,14 @@ export function renderDealerDashboard() {
   const availableVehicles = myVehicles.filter((v) => v.status === 'Available').length;
   const soldVehicles = myVehicles.filter((v) => v.status === 'Sold').length;
 
-  const myEnquiries = state.enquiries.filter((e) => e.dealerId === dealer.id || !e.dealerId);
+  const myEnquiries = state.enquiries.filter((e) => e.dealerId === dealer.id);
   const totalEnquiries = myEnquiries.length;
   const newEnquiries = myEnquiries.filter((e) => e.status === 'New').length;
 
-  const myTestDrives = state.testDrives.filter((td) => td.dealerId === dealer.id || !td.dealerId);
+  const myTestDrives = state.testDrives.filter((td) => td.dealerId === dealer.id);
   const pendingTestDrives = myTestDrives.filter((td) => td.status === 'Pending').length;
 
-  const unreadNotifs = state.notifications.filter((n) => n.forRole === 'dealer' && n.unread).length;
+  const unreadNotifs = state.notifications.filter((n) => n.forRole === 'dealer' && n.unread && (!n.dealerId || n.dealerId === dealer.id)).length;
 
   return `
     <div class="screen-scroll-container">

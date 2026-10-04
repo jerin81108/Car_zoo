@@ -17,8 +17,8 @@ export function renderBuyerProfile() {
   };
 
   const wishlistCount = state.wishlist.length;
-  const myTestDrives = state.testDrives.filter((td) => td.buyerPhone === buyer.phone || true);
-  const myEnquiries = state.enquiries.filter((e) => e.buyerPhone === buyer.phone || true);
+  const myTestDrives = state.testDrives.filter((td) => td.buyerPhone === buyer.phone || (buyer.email && td.buyerEmail === buyer.email));
+  const myEnquiries = state.enquiries.filter((e) => e.buyerPhone === buyer.phone || (buyer.email && e.buyerEmail === buyer.email));
 
   return `
     <div class="screen-scroll-container">
@@ -125,17 +125,6 @@ function renderProfileMenu(wishlistCount, testDriveCount, enquiryCount) {
           ${Icons.chevronRight(18)}
         </div>
       </div>
-    </div>
-
-    <!-- Quick Role Switcher Banner -->
-    <div style="margin-bottom: 16px; background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%); border: 1px solid #fed7aa; border-radius: 14px; padding: 14px; display: flex; align-items: center; justify-content: space-between;">
-      <div>
-        <div style="font-size: 0.88rem; font-weight: 800; color: #c2410c;">Are you a Showroom Dealer?</div>
-        <div style="font-size: 0.72rem; color: #9a3412;">Manage inventory, leads & test drives</div>
-      </div>
-      <button id="profile-switch-dealer-btn" class="btn btn-dealer btn-sm" style="font-size: 0.75rem;">
-        Dealer Portal
-      </button>
     </div>
 
     <!-- Logout Button -->
@@ -250,11 +239,6 @@ export function attachBuyerProfileEvents(container) {
 
   container.querySelector('#menu-settings')?.addEventListener('click', () => {
     showToast('Profile settings are synchronized.', 'info');
-  });
-
-  // Switch role to dealer
-  container.querySelector('#profile-switch-dealer-btn')?.addEventListener('click', () => {
-    store.setRole('dealer');
   });
 
   // Logout

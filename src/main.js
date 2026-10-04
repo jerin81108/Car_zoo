@@ -54,7 +54,16 @@ function renderDesktopHeader(role, activeScreen) {
     `;
   }
 
-  const unreadNotifs = state.notifications.filter((n) => n.forRole === role && n.unread).length;
+  const unreadNotifs = state.notifications.filter((n) => {
+    if (n.forRole !== role || !n.unread) return false;
+    if (role === 'dealer' && n.dealerId && state.currentDealer?.id) {
+      return n.dealerId === state.currentDealer.id;
+    }
+    if (role === 'buyer' && n.buyerPhone && state.currentBuyer?.phone) {
+      return n.buyerPhone === state.currentBuyer.phone;
+    }
+    return true;
+  }).length;
   let navItemsHtml = '';
 
   if (role === 'buyer') {
@@ -88,7 +97,11 @@ function renderDesktopHeader(role, activeScreen) {
       </nav>
     `;
   } else if (role === 'dealer') {
-    const newEnquiries = state.enquiries?.filter((e) => e.status === 'New').length || 0;
+    const currentDealerId = state.currentDealer?.id;
+    const myEnquiries = (state.enquiries || []).filter((e) => e.dealerId === currentDealerId);
+    const newEnquiries = myEnquiries.filter((e) => e.status === 'New').length;
+    const myTestDrives = (state.testDrives || []).filter((td) => td.dealerId === currentDealerId);
+    const pendingTestDrives = myTestDrives.filter((td) => td.status === 'Pending').length;
 
     navItemsHtml = `
       <div class="desktop-nav-center-group">
@@ -109,6 +122,7 @@ function renderDesktopHeader(role, activeScreen) {
           <button class="desktop-nav-link ${activeScreen === 'dealer_test_drives' ? 'active' : ''}" data-screen="dealer_test_drives">
             ${Icons.calendar(16)}
             <span>Test Drives</span>
+            ${pendingTestDrives > 0 ? `<span class="desktop-nav-badge">${pendingTestDrives}</span>` : ''}
           </button>
           <button class="desktop-nav-link ${activeScreen === 'dealer_subscription' ? 'active' : ''}" data-screen="dealer_subscription">
             ${Icons.creditCard(16)}
@@ -141,9 +155,6 @@ function renderDesktopHeader(role, activeScreen) {
         ${navItemsHtml}
 
         <div class="desktop-header-right">
-          <button class="desktop-switch-btn ${role === 'dealer' ? 'to-buyer' : 'to-dealer'}" id="desktop-role-switch-btn">
-            ${role === 'dealer' ? '👤 Switch to Buyer' : '🏪 Switch to Dealer'}
-          </button>
           <button class="icon-btn" id="desktop-notif-btn" aria-label="Notifications" title="Notifications">
             ${Icons.bell(18)}
             ${unreadNotifs > 0 ? `<span class="badge-dot"></span>` : ''}
@@ -347,20 +358,6 @@ function attachDesktopHeaderEvents() {
         store.navigate(targetScreen);
       }
     });
-  });
-
-  // Switch Role button (Dealer <-> Buyer)
-  document.getElementById('desktop-role-switch-btn')?.addEventListener('click', () => {
-    const currentRole = store.getState().role;
-    if (currentRole === 'dealer') {
-      store.setRole('buyer');
-      store.navigate('buyer_home');
-      showToast('Switched to Buyer Marketplace', 'info');
-    } else {
-      store.setRole('dealer');
-      store.navigate('dealer_dashboard');
-      showToast('Switched to Dealer Portal', 'info');
-    }
   });
 
   // Desktop notifications button
