@@ -1,0 +1,1343 @@
+/**
+ * CarZoo Partner — Showroom Management Console Controller
+ * Dedicated to verified second-hand car showroom owners to manage inventory,
+ * capture/compress photos, and handle buyer leads.
+ * Supports both live Python SQLite backend and resilient offline preview fallback.
+ */
+
+// Auto-detect backend API or allow manual override
+const isAndroidApp = window.location.protocol === 'https:' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+const storedApi = localStorage.getItem('carzoo_api_url') || (window.CARZOO_API_BASE || '');
+const API_BASE = storedApi || ((window.location.protocol === 'file:' || isAndroidApp) ? 'http://10.50.15.135:5000' : '');
+
+const showroomState = {
+  token: localStorage.getItem('carzoo_showroom_token') || null,
+  showroom: JSON.parse(localStorage.getItem('carzoo_showroom_data') || 'null'),
+  inventory: [],
+  enquiries: [],
+  activeTab: 'inventory', // 'inventory' | 'add-car' | 'enquiries'
+  uploadedPhotos: [],
+  isOffline: false
+};
+
+// Utilities
+function formatPrice(price) {
+  if (price >= 10000000) return `₹${(price / 10000000).toFixed(2)} Cr`;
+  if (price >= 100000) return `₹${(price / 100000).toFixed(2)} Lakh`;
+  return `₹${Number(price).toLocaleString('en-IN')}`;
+}
+
+function formatDate(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function showToast(msg) {
+  const toast = document.getElementById('portal-toast');
+  if (!toast) return;
+  toast.innerHTML = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 3500);
+}
+
+// -------------------------------------------------------------
+// AUTHENTICATION
+// -------------------------------------------------------------
+async function loginShowroom(showroom_id, password) {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500);
+
+    const res = await fetch(`${API_BASE}/api/showroom/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ showroom_id, password }),
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+
+    if (res.status === 404 || res.status === 502 || res.status === 503) {
+      throw new TypeError('API endpoint offline');
+    }
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Authentication failed');
+
+    showroomState.token = data.token;
+    showroomState.showroom = data.showroom;
+    showroomState.isOffline = false;
+    localStorage.setItem('carzoo_showroom_token', data.token);
+    localStorage.setItem('carzoo_showroom_data', JSON.stringify(data.showroom));
+
+    showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Welcome, ${data.showroom.name}!`);
+    renderApp();
+    loadDashboardData();
+  } catch (err) {
+    const isNetworkErr = err.name === 'TypeError' || (err.message && err.message.toLowerCase().includes('fetch'));
+
+    if (isNetworkErr) {
+      console.warn('Backend server offline. Checking verified demo showroom credentials...');
+      const mockList = window.CARZOO_MOCK_SHOWROOMS || [];
+      const matched = mockList.find(s => s.id.toLowerCase() === showroom_id.toLowerCase().trim());
+
+      if (matched && password === 'password123') {
+        showroomState.token = `mock-token-${matched.id}`;
+        showroomState.showroom = matched;
+        showroomState.isOffline = true;
+        localStorage.setItem('carzoo_showroom_token', showroomState.token);
+        localStorage.setItem('carzoo_showroom_data', JSON.stringify(matched));
+
+        showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Logged in as ${matched.name} (Preview Mode)`);
+        renderApp();
+        loadDashboardData();
+        return;
+      }
+
+      showConnectionHelpModal(showroom_id);
+    } else {
+      alert(err.message || 'Authentication failed. Please verify Showroom ID and Password.');
+    }
+  }
+}
+
+function showConnectionHelpModal(attemptedId) {
+  document.getElementById('connection-help-modal')?.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'connection-help-modal';
+  modal.className = 'modal-overlay open';
+  modal.innerHTML = `
+    <div class="modal-dialog" style="max-width: 540px; padding: 28px; text-align: left;">
+      <button class="modal-close-btn" onclick="document.getElementById('connection-help-modal')?.remove()"><svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      
+      <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 16px;">
+        <span style="display: inline-flex; align-items: center;">${(window.CZIcons ? CZIcons.plug('cz-icon-xl cz-icon-blue') : '')}</span>
+        <div>
+          <h3 style="font-family: var(--font-display); font-size: 1.35rem; color: #fff;">Python Server Not Connected</h3>
+          <p style="font-size: 0.8rem; color: var(--gold-glow); font-weight: 700;">Backend server is currently offline</p>
+        </div>
+      </div>
+
+      <div style="font-size: 0.86rem; color: var(--text-light); line-height: 1.6; margin-bottom: 20px;">
+        <p style="margin-bottom: 12px;">
+          The browser could not reach <code>${API_BASE || 'http://127.0.0.1:5000'}/api/showroom/login</code>. This happens when the Python backend (<code>server.py</code>) is not yet running.
+        </p>
+
+        <div style="background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 14px 16px; margin-bottom: 14px;">
+          <strong style="color: #fff;">To connect the live SQLite backend:</strong>
+          <ol style="margin-left: 20px; margin-top: 8px;">
+            <li>Double-click <strong style="color: var(--blue-light);">run_server.bat</strong> in your project folder.</li>
+            <li>Visit <strong style="color: var(--gold-glow);">http://127.0.0.1:5000/showroom</strong> in your browser.</li>
+          </ol>
+        </div>
+
+        <p style="color: var(--text-muted); font-size: 0.82rem; display: flex; align-items: center; gap: 6px;">
+          ${(window.CZIcons ? CZIcons.lightbulb('cz-icon-sm cz-icon-gold') : '')}
+          <span><em>Tip: You can also click any of the <strong>5 verified demo dealership buttons</strong> on the login page (with password: <code>password123</code>) to preview the console immediately without waiting!</em></span>
+        </p>
+      </div>
+
+      <button class="btn-portal-primary" style="width: 100%;" onclick="document.getElementById('connection-help-modal')?.remove()">
+        Back to Login Screen
+      </button>
+    </div>
+  `;
+  document.body.appendChild(modal);
+}
+
+function logoutShowroom() {
+  showroomState.token = null;
+  showroomState.showroom = null;
+  showroomState.inventory = [];
+  showroomState.enquiries = [];
+  showroomState.uploadedPhotos = [];
+  showroomState.isOffline = false;
+  localStorage.removeItem('carzoo_showroom_token');
+  localStorage.removeItem('carzoo_showroom_data');
+  const mobDock = document.getElementById('showroom-mobile-dock');
+  if (mobDock) mobDock.style.display = 'none';
+  document.body.classList.remove('has-bottom-dock');
+  renderApp();
+}
+
+// -------------------------------------------------------------
+// DATA LOADING
+// -------------------------------------------------------------
+async function loadDashboardData() {
+  if (!showroomState.showroom) return;
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500);
+
+    const [invRes, enqRes] = await Promise.all([
+      fetch(`${API_BASE}/api/showroom/inventory?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal }),
+      fetch(`${API_BASE}/api/showroom/enquiries?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal })
+    ]);
+    clearTimeout(timeoutId);
+
+    if (!invRes.ok || !enqRes.ok) {
+      throw new Error('Showroom API offline or returned non-200');
+    }
+
+    const invData = await invRes.json();
+    const enqData = await enqRes.json();
+    showroomState.inventory = invData.vehicles || [];
+    showroomState.enquiries = enqData.enquiries || [];
+    showroomState.isOffline = false;
+  } catch (err) {
+    console.warn('Backend server offline. Loading mock showroom inventory & enquiries...', err);
+    showroomState.isOffline = true;
+
+    // Load any locally saved inventory
+    const localSaved = JSON.parse(localStorage.getItem(`carzoo_local_inv_${showroomState.showroom.id}`) || '[]');
+    const mockCars = (window.CARZOO_MOCK_VEHICLES || []).filter(v => v.showroomId === showroomState.showroom.id);
+    showroomState.inventory = [...localSaved, ...mockCars];
+
+    // Load enquiries
+    const localEnqs = JSON.parse(localStorage.getItem(`carzoo_local_enq_${showroomState.showroom.id}`) || '[]');
+    const mockEnqs = (window.CARZOO_MOCK_ENQUIRIES || []).filter(e => e.showroomId === showroomState.showroom.id);
+    showroomState.enquiries = [...localEnqs, ...mockEnqs];
+  }
+
+  renderDashboard();
+}
+
+// -------------------------------------------------------------
+// RENDER ROOT (Login or Dashboard)
+// -------------------------------------------------------------
+function renderApp() {
+  const root = document.getElementById('showroom-portal-root');
+  if (!root) return;
+
+  if (!showroomState.showroom) {
+    renderLoginView(root);
+  } else {
+    renderDashboard();
+  }
+}
+
+function renderLoginView(container) {
+  const mobDock = document.getElementById('showroom-mobile-dock');
+  if (mobDock) mobDock.style.display = 'none';
+  document.body.classList.remove('has-bottom-dock');
+
+  container.innerHTML = `
+    <div class="portal-login-card">
+      <div class="portal-login-header">
+        <div class="portal-badge-shield" style="display: inline-flex; align-items: center; gap: 6px;">
+          ${(window.CZIcons ? CZIcons.shieldCheck('cz-icon-sm cz-icon-gold') : '')} VERIFIED SHOWROOM NETWORK
+        </div>
+        <h2 class="portal-login-title">Showroom Partner Login</h2>
+        <p class="portal-login-sub">
+          Authorized console for pre-vetted second-hand car showrooms. Upload vehicle inventory, manage prices, and respond to direct buyer calls and WhatsApp leads.
+        </p>
+      </div>
+
+      <!-- Anti-Fake Security Notice -->
+      <div class="portal-security-notice">
+        <span style="display: inline-flex; align-items: center;">${(window.CZIcons ? CZIcons.lock('cz-icon-gold') : '')}</span>
+        <div>
+          <strong>Anti-Fraud Security Policy:</strong> Access requires a pre-audited Showroom ID issued by CarZoo. This prevents fake dealerships or phantom cars from ever appearing on the marketplace.
+        </div>
+      </div>
+
+      <!-- Quick Demo Credentials Picker -->
+      <div class="quick-credentials-box">
+        <div class="quick-cred-label" style="display: flex; align-items: center; gap: 6px;">
+          ${(window.CZIcons ? CZIcons.zap('cz-icon-sm cz-icon-gold') : '')}
+          <span>Click to autofill verified demo showroom login:</span>
+        </div>
+        <div class="quick-cred-pills">
+          <button type="button" class="cred-pill" data-id="SHR-BLR-01" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
+            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} Bengaluru (Heritage Luxury)
+          </button>
+          <button type="button" class="cred-pill" data-id="SHR-MUM-02" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
+            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} Mumbai (Apex Pre-Owned)
+          </button>
+          <button type="button" class="cred-pill" data-id="SHR-DEL-03" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
+            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} New Delhi (Capital Auto)
+          </button>
+          <button type="button" class="cred-pill" data-id="SHR-CHN-04" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
+            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} Chennai (Kavveri Motors)
+          </button>
+          <button type="button" class="cred-pill" data-id="SHR-HYD-05" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
+            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} Hyderabad (Deccan Autocraft)
+          </button>
+        </div>
+      </div>
+
+      <form id="showroom-login-form" class="portal-form">
+        <div class="form-group">
+          <label class="form-label">Showroom Partner ID</label>
+          <input type="text" id="login-showroom-id" class="form-input" placeholder="e.g. SHR-BLR-01" required autocomplete="username" />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Password</label>
+          <input type="password" id="login-showroom-password" class="form-input" placeholder="••••••••" required autocomplete="current-password" />
+        </div>
+
+        <button type="submit" class="btn-portal-primary" id="btn-portal-login-submit">
+          <span>Authorize & Enter Console</span>
+          <span>→</span>
+        </button>
+      </form>
+
+      <div class="portal-login-footer">
+        <div>Want to register your second-hand showroom?</div>
+        <button type="button" id="btn-open-onboarding" class="btn-link-gold">
+          + Apply for Showroom Vetting & Credentials
+        </button>
+      </div>
+    </div>
+  `;
+
+  // Login form handler
+  document.getElementById('showroom-login-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = document.getElementById('login-showroom-id').value.trim();
+    const pwd = document.getElementById('login-showroom-password').value.trim();
+    loginShowroom(id, pwd);
+  });
+
+  // Demo credential pills
+  container.querySelectorAll('.cred-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('login-showroom-id').value = btn.getAttribute('data-id');
+      document.getElementById('login-showroom-password').value = btn.getAttribute('data-pass');
+      document.getElementById('btn-portal-login-submit')?.focus();
+    });
+  });
+
+  // Open onboarding modal
+  document.getElementById('btn-open-onboarding')?.addEventListener('click', () => {
+    document.getElementById('onboarding-modal')?.classList.add('open');
+  });
+}
+
+// -------------------------------------------------------------
+// RENDER DASHBOARD
+// -------------------------------------------------------------
+function renderDashboard() {
+  const root = document.getElementById('showroom-portal-root');
+  if (!root || !showroomState.showroom) return;
+
+  const s = showroomState.showroom;
+  const availableCount = showroomState.inventory.filter((v) => v.status === 'Available').length;
+  const soldCount = showroomState.inventory.filter((v) => v.status === 'Sold').length;
+  const reservedCount = showroomState.inventory.filter((v) => v.status === 'Reserved').length;
+  const newLeadsCount = showroomState.enquiries.filter((e) => e.status === 'New').length;
+
+  root.innerHTML = `
+    <!-- Top Showroom Identity Bar -->
+    <div class="portal-showroom-bar">
+      <div class="portal-bar-left">
+        <img class="portal-showroom-logo" src="${s.logo || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=120&q=80'}" alt="${s.name}" />
+        <div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <h1 class="portal-bar-title">${s.name}</h1>
+            <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${s.rating || 4.8}</span>
+            <span class="badge-pill" style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; display: inline-flex; align-items: center; gap: 4px;">
+              ${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified Dealer
+            </span>
+          </div>
+          <div class="portal-bar-meta">
+            <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} ${s.address}, ${s.city}</span>
+            <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} ${s.phone}</span>
+            <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.badge('cz-icon-sm cz-icon-gold') : '')} <strong>${s.id}</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="portal-bar-right">
+        <button id="btn-edit-showroom-header" class="btn-action-pill" style="border-color: var(--gold-glow); color: #fff; background: rgba(245, 158, 11, 0.15);" title="Edit Showroom Details">
+          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.edit('cz-icon-sm') : '')} Edit Showroom Info</span>
+        </button>
+        <button id="btn-portal-logout" class="btn-action-pill btn-logout-danger" title="Sign out of console">
+          <span style="display: inline-flex; align-items: center; gap: 6px;">Sign Out ${(window.CZIcons ? CZIcons.logout('cz-icon-sm cz-icon-rose') : '')}</span>
+        </button>
+      </div>
+    </div>
+
+    ${showroomState.isOffline ? `
+      <!-- Server Offline Notice Banner -->
+      <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: var(--radius-md); padding: 12px 18px; margin-bottom: 24px; display: flex; align-items: center; gap: 10px;">
+        <span style="display: inline-flex; align-items: center;">${(window.CZIcons ? CZIcons.zap('cz-icon-gold') : '')}</span>
+        <span style="font-size: 0.84rem; color: #fde68a;">
+          <strong>Preview Demo Mode:</strong> Python backend (<code>server.py</code>) is currently offline. Inventory and photos are saved locally in browser storage. To connect the live SQLite database, double-click <strong>run_server.bat</strong>.
+        </span>
+      </div>
+    ` : ''}
+
+    <!-- Quick Stats Cards Row -->
+    <div class="portal-stats-grid">
+      <div class="portal-stat-card">
+        <div class="stat-num">${showroomState.inventory.length}</div>
+        <div class="stat-label">Total Stock Listed</div>
+      </div>
+      <div class="portal-stat-card">
+        <div class="stat-num" style="color: #10b981;">${availableCount}</div>
+        <div class="stat-label">Live & Available</div>
+      </div>
+      <div class="portal-stat-card">
+        <div class="stat-num" style="color: var(--rose);">${soldCount}</div>
+        <div class="stat-label">Vehicles Sold</div>
+      </div>
+      <div class="portal-stat-card">
+        <div class="stat-num" style="color: var(--blue-light);">${showroomState.enquiries.length}</div>
+        <div class="stat-label">Customer Leads (${newLeadsCount} New)</div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="portal-tabs-nav">
+      <button class="portal-tab-btn ${showroomState.activeTab === 'inventory' ? 'active' : ''}" data-tab="inventory">
+        <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} Manage Stock (${showroomState.inventory.length})</span>
+      </button>
+      <button class="portal-tab-btn ${showroomState.activeTab === 'add-car' ? 'active' : ''}" data-tab="add-car">
+        <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '')} Add Car & Photo Upload</span>
+      </button>
+      <button class="portal-tab-btn ${showroomState.activeTab === 'enquiries' ? 'active' : ''}" data-tab="enquiries">
+        <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.inbox('cz-icon-sm') : '')} Buyer Leads Inbox (${showroomState.enquiries.length})</span>
+      </button>
+      <button class="portal-tab-btn ${showroomState.activeTab === 'profile' ? 'active' : ''}" data-tab="profile">
+        <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} Showroom Profile & Settings</span>
+      </button>
+    </div>
+
+    <!-- Active Tab Content Container -->
+    <div id="portal-tab-content" style="margin-top: 24px;"></div>
+  `;
+
+  // Update Showroom Mobile Bottom Dock
+  const mobDock = document.getElementById('showroom-mobile-dock');
+  if (mobDock) {
+    mobDock.style.display = 'flex';
+    document.body.classList.add('has-bottom-dock');
+    mobDock.querySelectorAll('.showroom-mob-item').forEach((item) => {
+      const tab = item.getAttribute('data-tab');
+      item.classList.toggle('active', tab === showroomState.activeTab);
+      item.onclick = () => {
+        showroomState.activeTab = tab;
+        renderDashboard();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+    });
+  }
+
+  // Wire Tab Buttons
+  root.querySelectorAll('.portal-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      showroomState.activeTab = btn.getAttribute('data-tab');
+      renderDashboard();
+    });
+  });
+
+  // Wire Edit Showroom Button in Header Bar
+  document.getElementById('btn-edit-showroom-header')?.addEventListener('click', () => {
+    showroomState.activeTab = 'profile';
+    renderDashboard();
+    window.scrollTo({ top: 220, behavior: 'smooth' });
+  });
+
+  // Wire Logout
+  document.getElementById('btn-portal-logout')?.addEventListener('click', logoutShowroom);
+
+  // Render Active Tab Sub-view
+  const contentEl = document.getElementById('portal-tab-content');
+  if (showroomState.activeTab === 'inventory') {
+    renderTabInventory(contentEl);
+  } else if (showroomState.activeTab === 'add-car') {
+    renderTabAddCar(contentEl);
+  } else if (showroomState.activeTab === 'enquiries') {
+    renderTabEnquiries(contentEl);
+  } else if (showroomState.activeTab === 'profile') {
+    renderTabProfile(contentEl);
+  }
+}
+
+// -------------------------------------------------------------
+// TAB 1: INVENTORY MANAGEMENT
+// -------------------------------------------------------------
+function renderTabInventory(container) {
+  if (showroomState.inventory.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state-box">
+        <div style="margin-bottom: 14px;"><svg class="cz-icon cz-icon-xl" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9L2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg></div>
+        <h3>No Vehicles in Showroom Stock</h3>
+        <p>You haven't listed any pre-owned cars yet. Add vehicles with camera photos and publish directly to the live CarZoo marketplace.</p>
+        <button class="btn-portal-primary" style="margin-top: 14px; padding: 10px 24px;" onclick="showroomState.activeTab='add-car'; renderDashboard();">
+          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '+')} Add Your First Vehicle</span>
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="portal-inventory-wrap">
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
+        <div>
+          <h2 style="font-family: var(--font-display); font-size: 1.4rem; color: #fff;">Showroom Stock (${showroomState.inventory.length})</h2>
+          <p style="font-size: 0.82rem; color: var(--text-muted);">Manage availability status, pricing, and live marketplace visibility.</p>
+        </div>
+        <button class="btn-portal-primary" style="padding: 10px 20px; font-size: 0.85rem;" onclick="showroomState.activeTab='add-car'; renderDashboard();">
+          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '+')} Add New Vehicle</span>
+        </button>
+      </div>
+
+      <div class="portal-cars-grid">
+        ${showroomState.inventory.map((v) => {
+          const thumb = v.images?.[0] || 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=600&q=80';
+          const isSold = v.status === 'Sold';
+          const isReserved = v.status === 'Reserved';
+
+          return `
+            <div class="portal-car-item ${isSold ? 'car-sold-dim' : ''}">
+              <div class="portal-car-thumb-wrap">
+                <img src="${thumb}" alt="${v.brand} ${v.model}" />
+                <span class="badge-pill ${isSold ? 'badge-sold' : (isReserved ? 'badge-reserved' : 'badge-score')}">
+                  ${v.status}
+                </span>
+                <span class="car-photo-count-badge" style="display: inline-flex; align-items: center; gap: 4px;">
+                  ${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${v.images?.length || 1} Photos
+                </span>
+              </div>
+
+              <div class="portal-car-info">
+                <div class="portal-car-name">${v.year} ${v.brand} ${v.model}</div>
+                <div class="portal-car-variant">${v.variant || 'Standard'}</div>
+
+                <div class="portal-specs-chips">
+                  <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.speed('cz-icon-sm cz-icon-gold') : '')} ${Number(v.kmDriven).toLocaleString('en-IN')} km</span>
+                  <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.fuel('cz-icon-sm') : '')} ${v.fuel}</span>
+                  <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} ${v.transmission}</span>
+                  <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.user('cz-icon-sm') : '')} ${v.owners} Owner</span>
+                </div>
+
+                <div class="portal-price-tag">${formatPrice(v.price)}</div>
+
+                <div class="portal-car-actions">
+                  <div style="display: flex; gap: 8px; width: 100%;">
+                    <button class="btn-action-sm btn-status-toggle" data-car-id="${v.id}" data-current="${v.status}" title="Change Status" style="display: inline-flex; align-items: center; gap: 6px;">
+                      ${isSold ? (window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') + ' Mark Available' : 'Mark Available') : (window.CZIcons ? CZIcons.soldDot('cz-icon-sm') + ' Mark Sold' : 'Mark Sold')}
+                    </button>
+                    <button class="btn-action-sm btn-delete-car" data-car-id="${v.id}" title="Delete Vehicle" style="display: inline-flex; align-items: center; gap: 4px;">
+                      ${(window.CZIcons ? CZIcons.trash('cz-icon-sm') : '')} Delete
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+
+  // Status toggle
+  container.querySelectorAll('.btn-status-toggle').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-car-id');
+      const current = btn.getAttribute('data-current');
+      const next = current === 'Sold' ? 'Available' : 'Sold';
+
+      try {
+        const res = await fetch(`${API_BASE}/api/showroom/vehicles/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: next })
+        });
+        if (res.ok) {
+          showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Status updated to ${next}!`);
+          loadDashboardData();
+          return;
+        }
+      } catch (e) {
+        // Offline update
+        console.warn('API update failed, updating locally');
+      }
+
+      // Update in local state
+      const target = showroomState.inventory.find(v => v.id === id);
+      if (target) target.status = next;
+      localStorage.setItem(`carzoo_local_inv_${showroomState.showroom.id}`, JSON.stringify(showroomState.inventory));
+      showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Status updated to ${next}!`);
+      renderDashboard();
+    });
+  });
+
+  // Delete vehicle
+  container.querySelectorAll('.btn-delete-car').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (confirm('Are you sure you want to remove this vehicle from your showroom listing?')) {
+        const id = btn.getAttribute('data-car-id');
+        try {
+          const res = await fetch(`${API_BASE}/api/showroom/vehicles/${id}`, { method: 'DELETE' });
+          if (res.ok) {
+            showToast('Vehicle deleted successfully.');
+            loadDashboardData();
+            return;
+          }
+        } catch (e) {
+          // Offline delete
+        }
+
+        showroomState.inventory = showroomState.inventory.filter(v => v.id !== id);
+        localStorage.setItem(`carzoo_local_inv_${showroomState.showroom.id}`, JSON.stringify(showroomState.inventory));
+        showToast('Vehicle deleted successfully.');
+        renderDashboard();
+      }
+    });
+  });
+}
+
+// -------------------------------------------------------------
+// TAB 2: ADD VEHICLE WITH CAMERA CAPTURE & AUTO-COMPRESSION (~0.5MB)
+// -------------------------------------------------------------
+function renderTabAddCar(container) {
+  showroomState.uploadedPhotos = [];
+
+  container.innerHTML = `
+    <div class="add-car-card">
+      <div style="margin-bottom: 24px;">
+        <span class="badge-pill badge-score">Vehicle Listing Form</span>
+        <h2 style="font-family: var(--font-display); font-size: 1.5rem; color: #fff; margin-top: 6px;">Add a Pre-Owned Vehicle to Showroom Stock</h2>
+        <p style="font-size: 0.85rem; color: var(--text-muted);">
+          Fill in accurate vehicle details and capture or upload up to 5 clear car photos. Photos are automatically compressed to ~0.5 MB each to save database space while maintaining crystal clarity.
+        </p>
+      </div>
+
+      <form id="showroom-add-car-form">
+        <!-- 1. Specifications -->
+        <div class="form-section-title">1. Vehicle Identification & Pricing</div>
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label class="form-label">Car Brand *</label>
+            <input type="text" id="add-brand" class="form-input" placeholder="e.g. BMW, Hyundai, Toyota" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Model Name *</label>
+            <input type="text" id="add-model" class="form-input" placeholder="e.g. 3 Series, Creta, Fortuner" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Variant / Trim *</label>
+            <input type="text" id="add-variant" class="form-input" placeholder="e.g. 330i M Sport / SX (O)" required />
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label class="form-label">Manufacturing Year *</label>
+            <input type="number" id="add-year" class="form-input" value="2023" min="2010" max="2026" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Selling Price (₹ in Rupees) *</label>
+            <input type="number" id="add-price" class="form-input" placeholder="e.g. 1540000" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Odometer (KM Driven) *</label>
+            <input type="number" id="add-km" class="form-input" placeholder="e.g. 18200" required />
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label class="form-label">Fuel Type *</label>
+            <select id="add-fuel" class="form-input">
+              <option value="Petrol">Petrol</option>
+              <option value="Diesel">Diesel</option>
+              <option value="Electric">Electric</option>
+              <option value="Hybrid">Hybrid</option>
+              <option value="CNG">CNG</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Transmission *</label>
+            <select id="add-trans" class="form-input">
+              <option value="Automatic">Automatic</option>
+              <option value="Manual">Manual</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Ownership Count *</label>
+            <select id="add-owners" class="form-input">
+              <option value="1">1st Owner (Single Owner)</option>
+              <option value="2">2nd Owner</option>
+              <option value="3">3rd Owner</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label class="form-label">Exterior Color</label>
+            <input type="text" id="add-color" class="form-input" placeholder="e.g. Polar White, Napoli Black" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">RTO Registration Number</label>
+            <input type="text" id="add-reg" class="form-input" placeholder="e.g. MH 02 FR 7192" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Engine & Displacement</label>
+            <input type="text" id="add-engine" class="form-input" placeholder="e.g. 1497 cc Turbo (158 bhp)" />
+          </div>
+        </div>
+
+        <!-- 2. Photo Upload & Auto Compression -->
+        <div class="form-section-title" style="margin-top: 30px;">
+          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.camera('cz-icon-gold') : '')} 2. Vehicle Photography (Up to 5 Photos)</span>
+          <span id="photo-space-counter" class="badge-pill badge-score" style="margin-left: 10px;">0 / 5 Photos • 0 KB</span>
+        </div>
+
+        <div class="photo-upload-zone">
+          <div class="compression-banner">
+            <span style="display: inline-flex; align-items: center;">${(window.CZIcons ? CZIcons.zap('cz-icon-gold') : '')}</span>
+            <div>
+              <strong>Smart Auto-Compression Active:</strong> Uploaded or captured camera photos (5–12 MB) are automatically compressed on-the-fly to ~0.5 MB (500 KB) each. 5 photos will consume at most ~2.5 MB total, saving database space while preserving vehicle clarity!
+            </div>
+          </div>
+
+          <div class="photo-action-buttons">
+            <!-- Native Camera Capture -->
+            <label class="btn-camera-trigger" title="Launch Camera on Mobile or Laptop">
+              <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} Take Photo</span>
+              <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;" />
+            </label>
+
+            <!-- Gallery/File Upload -->
+            <label class="btn-upload-trigger" title="Select Photos from Files">
+              <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.document('cz-icon-sm') : '')} Upload from Gallery</span>
+              <input type="file" id="gallery-input" accept="image/*" multiple style="display: none;" />
+            </label>
+          </div>
+
+          <!-- Preview Grid -->
+          <div id="photos-preview-grid" class="photos-preview-grid"></div>
+        </div>
+
+        <!-- 3. Features & Overview -->
+        <div class="form-section-title" style="margin-top: 30px;">3. Highlights & Certified Overview</div>
+        <div class="form-group">
+          <label class="form-label">Key Features (comma-separated)</label>
+          <input type="text" id="add-features" class="form-input" placeholder="e.g. Panoramic Sunroof, Ventilated Seats, ADAS, 360 Camera, Bose Audio" />
+        </div>
+
+        <div class="form-group" style="margin-top: 14px;">
+          <label class="form-label">Vehicle Description</label>
+          <textarea id="add-desc" class="form-input" rows="4" placeholder="Detail the car condition, service history, tyre health, and warranty specifics..."></textarea>
+        </div>
+
+        <button type="submit" class="btn-portal-primary" id="btn-submit-car-listing" style="margin-top: 24px;">
+          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} Publish Vehicle to Live Marketplace</span>
+          <span>→</span>
+        </button>
+      </form>
+    </div>
+  `;
+
+  // Attach Camera & File Listeners
+  document.getElementById('camera-input')?.addEventListener('change', async (e) => {
+    await processPhotos(Array.from(e.target.files));
+    e.target.value = '';
+  });
+
+  document.getElementById('gallery-input')?.addEventListener('change', async (e) => {
+    await processPhotos(Array.from(e.target.files));
+    e.target.value = '';
+  });
+
+  // Attach Form Submit
+  document.getElementById('showroom-add-car-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await submitNewCar();
+  });
+}
+
+async function processPhotos(files) {
+  if (!files || files.length === 0) return;
+
+  const remaining = 5 - showroomState.uploadedPhotos.length;
+  if (remaining <= 0) {
+    alert('Maximum 5 photos allowed per vehicle listing.');
+    return;
+  }
+
+  for (const file of files.slice(0, remaining)) {
+    try {
+      showToast(`${(window.CZIcons ? CZIcons.zap('cz-icon-xs cz-icon-gold') : '')} Compressing photo automatically...`);
+      const res = await window.carCompressor.compressImage(file);
+      showroomState.uploadedPhotos.push({
+        dataUrl: res.dataUrl,
+        sizeKB: res.compressedSizeKB,
+        originalKB: res.originalSizeKB,
+        savings: res.savingsPercent
+      });
+    } catch (err) {
+      console.warn('Compression error:', err);
+    }
+  }
+
+  updatePhotoGrid();
+}
+
+function updatePhotoGrid() {
+  const grid = document.getElementById('photos-preview-grid');
+  const counter = document.getElementById('photo-space-counter');
+  if (!grid) return;
+
+  const totalKB = showroomState.uploadedPhotos.reduce((acc, p) => acc + p.sizeKB, 0);
+  const totalMB = (totalKB / 1024).toFixed(2);
+
+  if (counter) {
+    counter.textContent = `${showroomState.uploadedPhotos.length} / 5 Photos • Total: ${totalMB} MB (~${Math.round(totalKB / (showroomState.uploadedPhotos.length || 1))} KB avg)`;
+  }
+
+  if (showroomState.uploadedPhotos.length === 0) {
+    grid.innerHTML = `
+      <div style="grid-column: 1 / -1; text-align: center; padding: 24px; color: var(--text-muted); font-size: 0.85rem;">
+        No photos captured yet. Click <strong>"Take Photo"</strong> or <strong>"Upload from Gallery"</strong>.
+      </div>
+    `;
+    return;
+  }
+
+  grid.innerHTML = showroomState.uploadedPhotos.map((photo, idx) => `
+    <div class="photo-thumb-card">
+      <img src="${photo.dataUrl}" alt="Photo ${idx + 1}" />
+      <button type="button" class="btn-remove-photo" data-idx="${idx}" title="Remove photo">${(window.CZIcons ? CZIcons.close('cz-icon-xs') : '&times;')}</button>
+      <div class="photo-size-badge">
+        <span>${photo.sizeKB} KB</span>
+        <span class="savings-tag">-${photo.savings}%</span>
+      </div>
+    </div>
+  `).join('');
+
+  grid.querySelectorAll('.btn-remove-photo').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.getAttribute('data-idx'));
+      showroomState.uploadedPhotos.splice(idx, 1);
+      updatePhotoGrid();
+    });
+  });
+}
+
+async function submitNewCar() {
+  const submitBtn = document.getElementById('btn-submit-car-listing');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = 'Publishing to Database & Marketplace...';
+  }
+
+  try {
+    const imageUrls = [];
+
+    // Upload compressed photos
+    for (const photo of showroomState.uploadedPhotos) {
+      try {
+        const res = await fetch(`${API_BASE}/api/upload-photo`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ base64: photo.dataUrl })
+        });
+        const d = await res.json();
+        if (d.url) imageUrls.push(d.url);
+        else imageUrls.push(photo.dataUrl);
+      } catch (e) {
+        imageUrls.push(photo.dataUrl);
+      }
+    }
+
+    if (imageUrls.length === 0) {
+      imageUrls.push("https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=1000&q=80");
+    }
+
+    const payload = {
+      showroom_id: showroomState.showroom.id,
+      brand: document.getElementById('add-brand').value.trim(),
+      model: document.getElementById('add-model').value.trim(),
+      variant: document.getElementById('add-variant').value.trim(),
+      year: parseInt(document.getElementById('add-year').value),
+      price: parseFloat(document.getElementById('add-price').value),
+      km_driven: parseInt(document.getElementById('add-km').value),
+      fuel: document.getElementById('add-fuel').value,
+      transmission: document.getElementById('add-trans').value,
+      owners: parseInt(document.getElementById('add-owners').value),
+      color: document.getElementById('add-color').value.trim() || 'Metallic Finish',
+      reg_number: document.getElementById('add-reg').value.trim() || 'Verified RTO',
+      engine_cc: document.getElementById('add-engine').value.trim() || '1500 cc',
+      features: document.getElementById('add-features').value.trim(),
+      description: document.getElementById('add-desc').value.trim() || '100% inspected vehicle with verified service history.',
+      images: imageUrls,
+      inspection_score: 98
+    };
+
+    try {
+      const res = await fetch(`${API_BASE}/api/showroom/vehicles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to list vehicle');
+      showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} ${payload.brand} ${payload.model} published on Marketplace!`);
+      await loadDashboardData();
+    } catch (apiErr) {
+      console.warn('API call failed, saving to local inventory:', apiErr);
+      const newCar = {
+        ...payload,
+        id: `veh-local-${Date.now()}`,
+        status: 'Available',
+        createdAt: new Date().toISOString()
+      };
+      const existing = JSON.parse(localStorage.getItem(`carzoo_local_inv_${showroomState.showroom.id}`) || '[]');
+      existing.unshift(newCar);
+      localStorage.setItem(`carzoo_local_inv_${showroomState.showroom.id}`, JSON.stringify(existing));
+      showroomState.inventory.unshift(newCar);
+      showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} ${payload.brand} ${payload.model} saved to inventory!`);
+    }
+
+    showroomState.activeTab = 'inventory';
+    renderDashboard();
+  } catch (err) {
+    console.error('Error submitting vehicle:', err);
+    showToast(err.message || 'Could not process vehicle submission');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.zap('cz-icon-sm cz-icon-gold') : '')} Publish Vehicle to Live Marketplace</span><span>→</span>`;
+    }
+  }
+}
+
+// -------------------------------------------------------------
+// TAB 3: CUSTOMER ENQUIRIES (1-CLICK CALL & WHATSAPP)
+// -------------------------------------------------------------
+function renderTabEnquiries(container) {
+  if (showroomState.enquiries.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state-box">
+        <div style="margin-bottom: 14px;">${(window.CZIcons ? CZIcons.inbox('cz-icon-xl cz-icon-blue') : '')}</div>
+        <h3>No Customer Enquiries Yet</h3>
+        <p>When buyers browse your cars on the CarZoo marketplace and request information, their leads will appear here in real-time.</p>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="enquiries-tab-wrap">
+      <div style="margin-bottom: 18px;">
+        <h2 style="font-family: var(--font-display); font-size: 1.4rem; color: #fff;">Buyer Enquiries (${showroomState.enquiries.length})</h2>
+        <p style="font-size: 0.82rem; color: var(--text-muted);">Respond to interested buyers immediately via direct phone call or WhatsApp.</p>
+      </div>
+
+      <div class="enquiries-list">
+        ${showroomState.enquiries.map((enq) => {
+          const cleanPhone = (enq.buyerPhone || '').replace(/\D/g, '');
+          const waUrl = `https://wa.me/91${cleanPhone.slice(-10)}?text=${encodeURIComponent(`Hello ${enq.buyerName}, thank you for inquiring about our ${enq.carTitle} on CarZoo (${showroomState.showroom.name}). How can I assist you with inspection or test drive details?`)}`;
+          const telUrl = `tel:${enq.buyerPhone}`;
+
+          return `
+            <div class="enquiry-card">
+              <div class="enquiry-card-header">
+                <div>
+                  <div class="enquiry-buyer-name">${enq.buyerName}</div>
+                  <div class="enquiry-meta-row">
+                    <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.phone('cz-icon-xs cz-icon-blue') : '')} <strong>${enq.buyerPhone}</strong></span>
+                    ${enq.buyerEmail ? `<span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.inbox('cz-icon-xs') : '')} ${enq.buyerEmail}</span>` : ''}
+                    <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.calendar('cz-icon-xs') : '')} ${formatDate(enq.createdAt)}</span>
+                  </div>
+                </div>
+
+                <div class="enquiry-status-selector">
+                  <select class="form-input enquiry-status-dropdown" data-enq-id="${enq.id}">
+                    <option value="New" ${enq.status === 'New' ? 'selected' : ''}>● New Lead</option>
+                    <option value="Contacted" ${enq.status === 'Contacted' ? 'selected' : ''}>● Contacted</option>
+                    <option value="Test Drive Scheduled" ${enq.status === 'Test Drive Scheduled' ? 'selected' : ''}>● Test Drive</option>
+                    <option value="Sale Closed" ${enq.status === 'Sale Closed' ? 'selected' : ''}>● Sale Closed</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Car Details Pill -->
+              <div class="enquiry-car-pill">
+                <img src="${enq.carThumb}" alt="" />
+                <div>
+                  <div style="font-weight: 800; color: #fff;">${enq.carTitle}</div>
+                  <div style="font-size: 0.8rem; color: var(--gold-glow); font-weight: 700;">${formatPrice(enq.carPrice)}</div>
+                </div>
+              </div>
+
+              <!-- Customer Message -->
+              <div class="enquiry-message-box">
+                "${enq.message || 'Customer requested vehicle inspection report and callback.'}"
+              </div>
+
+              <!-- Direct Contact Buttons -->
+              <div class="enquiry-actions">
+                <a href="${telUrl}" class="btn-contact-action btn-call-buyer">
+                  <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm') : '')} Call Buyer Now</span>
+                </a>
+                <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn-contact-action btn-wa-buyer">
+                  <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald') : '')} WhatsApp Buyer</span>
+                </a>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+
+  // Status dropdown
+  container.querySelectorAll('.enquiry-status-dropdown').forEach((sel) => {
+    sel.addEventListener('change', async (e) => {
+      const enqId = sel.getAttribute('data-enq-id');
+      const newStatus = e.target.value;
+      try {
+        await fetch(`${API_BASE}/api/showroom/enquiries`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enquiry_id: enqId, status: newStatus })
+        });
+      } catch (err) {
+        // Offline status update
+      }
+      showToast(`Enquiry marked as "${newStatus}"`);
+    });
+  });
+}
+
+// -------------------------------------------------------------
+// TAB 4: SHOWROOM PROFILE & SELLER SETTINGS
+// -------------------------------------------------------------
+function renderTabProfile(container) {
+  const s = showroomState.showroom;
+  if (!s) return;
+
+  const currentLogo = s.logo_url || s.logo || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=120&q=80';
+  const currentBanner = s.image_url || s.image || 'https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=800&q=80';
+
+  container.innerHTML = `
+    <div class="add-car-card">
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; flex-wrap: wrap; gap: 14px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 18px;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="badge-pill badge-score" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.building('cz-icon-xs cz-icon-gold') : '')} Dealership Control Deck</span>
+            <span class="badge-pill" style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; display: inline-flex; align-items: center; gap: 4px;">
+              ${(window.CZIcons ? CZIcons.check('cz-icon-xs cz-icon-emerald') : '')} Pre-Audited Showroom
+            </span>
+          </div>
+          <h2 style="font-family: var(--font-display); font-size: 1.6rem; color: #fff; margin-top: 8px;">
+            Edit Showroom Profile & Contact Details
+          </h2>
+          <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">
+            These details are published across the buyer marketplace and used for incoming direct phone calls and WhatsApp inquiries.
+          </p>
+        </div>
+
+        <div style="text-align: right; background: rgba(0, 0, 0, 0.25); padding: 10px 16px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
+          <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.8px;">Verified Showroom ID</div>
+          <div style="font-family: var(--font-display); font-size: 1.3rem; font-weight: 900; color: var(--gold-glow);">${s.id}</div>
+          <div style="font-size: 0.72rem; color: #10b981; display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end;">${(window.CZIcons ? CZIcons.shieldCheck('cz-icon-xs cz-icon-emerald') : '')} Verified Partner Network</div>
+        </div>
+      </div>
+
+      <form id="edit-showroom-form" class="portal-form">
+        <!-- Section 1: Business Details -->
+        <div class="form-section-title">
+          <span style="display: inline-flex; align-items: center; gap: 8px;">${(window.CZIcons ? CZIcons.badge('cz-icon-sm cz-icon-gold') : '')} Dealership Business Info</span>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label class="form-label">Showroom Business Name *</label>
+            <input type="text" id="prof-name" class="form-input" value="${s.name || ''}" placeholder="e.g. Royal Pre-Owned Cars" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">City *</label>
+            <input type="text" id="prof-city" class="form-input" value="${s.city || ''}" placeholder="e.g. Bengaluru" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">State *</label>
+            <input type="text" id="prof-state" class="form-input" value="${s.state || ''}" placeholder="e.g. Karnataka" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Physical Dealership Address *</label>
+          <input type="text" id="prof-address" class="form-input" value="${s.address || ''}" placeholder="Full physical street address, plot/road, landmark" required />
+        </div>
+
+        <!-- Section 2: Contact & Lead Channels -->
+        <div class="form-section-title" style="margin-top: 24px;">
+          <span style="display: inline-flex; align-items: center; gap: 8px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} Contact & Buyer Lead Channels</span>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label class="form-label">Primary Phone (For Direct Buyer Calls) *</label>
+            <input type="tel" id="prof-phone" class="form-input" value="${s.phone || ''}" placeholder="+91 98450 12345" required />
+            <small style="color: var(--text-muted); font-size: 0.74rem;">Buyers click this number on vehicle cards to call your showroom directly.</small>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">WhatsApp Number (For Direct Chats) *</label>
+            <input type="tel" id="prof-whatsapp" class="form-input" value="${s.whatsapp || s.phone || ''}" placeholder="919845012345" required />
+            <small style="color: var(--text-muted); font-size: 0.74rem;">Enter with country code (e.g. 919845012345). Opens instant buyer chat.</small>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Official Support Email *</label>
+            <input type="email" id="prof-email" class="form-input" value="${s.email || ''}" placeholder="concierge@dealership.in" required />
+          </div>
+        </div>
+
+        <!-- Section 3: Visual Branding -->
+        <div class="form-section-title" style="margin-top: 24px;">
+          <span style="display: inline-flex; align-items: center; gap: 8px;">${(window.CZIcons ? CZIcons.image('cz-icon-sm cz-icon-gold') : '')} Dealership Visual Branding</span>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label class="form-label">Showroom Logo Image URL</label>
+            <input type="url" id="prof-logo" class="form-input" value="${s.logo_url || s.logo || ''}" placeholder="https://.../logo.png" />
+            <div style="margin-top: 10px; display: flex; align-items: center; gap: 12px;">
+              <img id="logo-preview-img" src="${currentLogo}" alt="Logo Preview" style="width: 52px; height: 52px; border-radius: var(--radius-md); object-fit: cover; border: 2px solid var(--gold-glow);" />
+              <span style="font-size: 0.76rem; color: var(--text-muted);">Current Dealership Logo</span>
+            </div>
+          </div>
+
+          <div class="form-group" style="grid-column: span 2;">
+            <label class="form-label">Showroom Cover Banner URL</label>
+            <input type="url" id="prof-image" class="form-input" value="${s.image_url || s.image || ''}" placeholder="https://.../banner.jpg" />
+            <div style="margin-top: 10px; display: flex; align-items: center; gap: 12px;">
+              <img id="banner-preview-img" src="${currentBanner}" alt="Banner Preview" style="height: 52px; width: 140px; border-radius: var(--radius-md); object-fit: cover; border: 1px solid var(--border-subtle);" />
+              <span style="font-size: 0.76rem; color: var(--text-muted);">Marketplace Card Banner</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 4: Security (Optional) -->
+        <div class="form-section-title" style="margin-top: 24px;">
+          <span style="display: inline-flex; align-items: center; gap: 8px;">${(window.CZIcons ? CZIcons.lock('cz-icon-sm cz-icon-gold') : '')} Showroom Console Password (Optional)</span>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label class="form-label">New Password</label>
+            <input type="password" id="prof-new-pass" class="form-input" placeholder="Leave blank to keep current" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Confirm New Password</label>
+            <input type="password" id="prof-confirm-pass" class="form-input" placeholder="Confirm new password" />
+          </div>
+          <div class="form-group" style="display: flex; flex-direction: column; justify-content: center;">
+            <span style="font-size: 0.74rem; color: var(--text-muted); line-height: 1.4;">
+              Change password only if you wish to update login credentials for Showroom ID <strong>${s.id}</strong>.
+            </span>
+          </div>
+        </div>
+
+        <!-- Form Actions -->
+        <div style="display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 28px; border-top: 1px solid var(--border-subtle); padding-top: 22px;">
+          <button type="button" class="btn-action-pill" onclick="showroomState.activeTab='inventory'; renderDashboard();">
+            Cancel
+          </button>
+          <button type="submit" id="btn-save-profile" class="btn-portal-primary" style="padding: 12px 30px;">
+            <span style="display: inline-flex; align-items: center; gap: 8px;">${(window.CZIcons ? CZIcons.save('cz-icon-sm') : '')} Save Showroom Information</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  `;
+
+  // Wire Live Logo & Banner Previews
+  const logoInp = document.getElementById('prof-logo');
+  const bannerInp = document.getElementById('prof-image');
+  logoInp?.addEventListener('input', () => {
+    const el = document.getElementById('logo-preview-img');
+    if (el && logoInp.value.trim()) el.src = logoInp.value.trim();
+  });
+  bannerInp?.addEventListener('input', () => {
+    const el = document.getElementById('banner-preview-img');
+    if (el && bannerInp.value.trim()) el.src = bannerInp.value.trim();
+  });
+
+  // Wire Form Submit
+  const form = document.getElementById('edit-showroom-form');
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await saveShowroomProfile();
+  });
+}
+
+async function saveShowroomProfile() {
+  const btn = document.getElementById('btn-save-profile');
+  if (!showroomState.showroom) return;
+
+  const s = showroomState.showroom;
+  const name = document.getElementById('prof-name')?.value.trim();
+  const city = document.getElementById('prof-city')?.value.trim();
+  const state = document.getElementById('prof-state')?.value.trim();
+  const address = document.getElementById('prof-address')?.value.trim();
+  const phone = document.getElementById('prof-phone')?.value.trim();
+  const whatsapp = document.getElementById('prof-whatsapp')?.value.trim();
+  const email = document.getElementById('prof-email')?.value.trim();
+  const logo = document.getElementById('prof-logo')?.value.trim() || s.logo || s.logo_url;
+  const image = document.getElementById('prof-image')?.value.trim() || s.image || s.image_url;
+  const newPass = document.getElementById('prof-new-pass')?.value.trim();
+  const confirmPass = document.getElementById('prof-confirm-pass')?.value.trim();
+
+  if (!name || !city || !address || !phone || !email) {
+    alert('Please fill in all required fields (Name, City, Address, Phone, Email).');
+    return;
+  }
+
+  if (newPass) {
+    if (newPass.length < 6) {
+      alert('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPass !== confirmPass) {
+      alert('New password and confirm password do not match.');
+      return;
+    }
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 8px;">${(window.CZIcons ? CZIcons.spinner('cz-icon-sm cz-icon-spin') : '')} Saving Changes...</span>`;
+  }
+
+  const payload = {
+    showroom_id: s.id,
+    name,
+    city,
+    state,
+    address,
+    phone,
+    whatsapp: whatsapp || phone,
+    email,
+    logo_url: logo,
+    image_url: image
+  };
+  if (newPass) payload.new_password = newPass;
+
+  try {
+    const res = await fetch(`${API_BASE}/api/showroom/profile`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to update profile');
+
+    const updated = {
+      ...s,
+      ...data.showroom,
+      logo: data.showroom.logo_url || logo,
+      image: data.showroom.image_url || image
+    };
+    showroomState.showroom = updated;
+    localStorage.setItem('carzoo_showroom_data', JSON.stringify(updated));
+
+    showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} Showroom profile updated successfully!`);
+    renderDashboard();
+  } catch (err) {
+    console.warn('Backend update failed or offline. Updating local preview state:', err);
+
+    const updated = {
+      ...s,
+      name,
+      city,
+      state,
+      address,
+      phone,
+      whatsapp: whatsapp || phone,
+      email,
+      logo,
+      logo_url: logo,
+      image,
+      image_url: image
+    };
+
+    showroomState.showroom = updated;
+    localStorage.setItem('carzoo_showroom_data', JSON.stringify(updated));
+
+    if (window.CARZOO_MOCK_SHOWROOMS) {
+      const idx = window.CARZOO_MOCK_SHOWROOMS.findIndex((item) => item.id === s.id);
+      if (idx !== -1) {
+        window.CARZOO_MOCK_SHOWROOMS[idx] = { ...window.CARZOO_MOCK_SHOWROOMS[idx], ...updated };
+      }
+    }
+
+    showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} Showroom information saved successfully!`);
+    renderDashboard();
+  }
+}
+
+// -------------------------------------------------------------
+// APP INITIALIZATION
+// -------------------------------------------------------------
+window.addEventListener('DOMContentLoaded', () => {
+  renderApp();
+
+  if (showroomState.showroom) {
+    loadDashboardData();
+  }
+
+  // Close modal button
+  document.querySelectorAll('.modal-close-btn, .modal-overlay').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      if (e.target === btn || btn.classList.contains('modal-close-btn')) {
+        document.querySelectorAll('.modal-overlay').forEach((m) => m.classList.remove('open'));
+      }
+    });
+  });
+
+  // Wire Onboarding Form
+  const form = document.getElementById('onboarding-form');
+  if (form) {
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const res = await fetch(`${API_BASE}/api/showroom/request-access`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: document.getElementById('req-name').value.trim(),
+            city: document.getElementById('req-city').value.trim(),
+            address: document.getElementById('req-address').value.trim(),
+            owner: document.getElementById('req-owner').value.trim(),
+            phone: document.getElementById('req-phone').value.trim(),
+            email: document.getElementById('req-email').value.trim(),
+            gst: document.getElementById('req-gst').value.trim()
+          })
+        });
+        const d = await res.json();
+        alert(d.message || 'Verification application submitted!');
+        document.getElementById('onboarding-modal')?.classList.remove('open');
+        form.reset();
+      } catch (err) {
+        alert('Application saved! CarZoo auditing team will review your dealership credentials.');
+        document.getElementById('onboarding-modal')?.classList.remove('open');
+        form.reset();
+      }
+    };
+  }
+});

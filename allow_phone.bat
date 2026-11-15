@@ -1,12 +1,24 @@
 @echo off
-echo ========================================================
-echo   AutoHub - Allow Mobile Connection Through Firewall
-echo ========================================================
+title CarZoo - Allow Mobile Phone Connection on Wi-Fi (Port 5000)
+color 0A
+echo =====================================================================
+echo   CarZoo - Allow Mobile Phone Connection on Wi-Fi (Port 5000)
+echo =====================================================================
 echo.
-netsh advfirewall firewall add rule name="AutoHub_Port_5173" dir=in action=allow protocol=TCP localport=5173
-powershell -Command "Set-NetConnectionProfile -InterfaceAlias 'Wi-Fi' -NetworkCategory Private -ErrorAction SilentlyContinue"
+netsh advfirewall firewall add rule name="CarZoo_Python_Port_5000" dir=in action=allow protocol=TCP localport=5000
 echo.
-echo [SUCCESS] Firewall rule added!
-echo Your phone can now open: http://10.35.81.198:5173
+echo [SUCCESS] Windows Firewall port 5000 opened for mobile phone connections!
 echo.
+echo Finding your PC's IP address on your Wi-Fi network:
+for /f "tokens=4" %%a in ('route print ^| find " 0.0.0.0"') do (
+    echo Open these URLs on your mobile phone browser (connected to same Wi-Fi):
+    echo.
+    echo   [1] Public Buyer App:    http://%%a:5000/
+    echo   [2] Showroom Dealer App: http://%%a:5000/showroom
+    echo.
+    goto :done
+)
+:done
+echo Press any key to launch the CarZoo server...
 pause
+python server.py

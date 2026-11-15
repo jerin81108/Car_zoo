@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <title>CarZoo Partner — Showroom Owner & Dealer Console</title>
+  <meta name="description" content="Dedicated management console for verified second-hand car showroom owners. Upload pre-owned vehicles with smart photo compression, manage inventory, and respond to buyer phone and WhatsApp leads." />
+  
+  <!-- Mobile PWA Standalone Support -->
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CZ Partner" />
+  <meta name="theme-color" content="#050811" />
+  <link rel="manifest" href="/manifest_showroom.json" />
+  <link rel="apple-touch-icon" href="/static/img/icon_showroom_192.png" />
+
+  <!-- Favicon & Stylesheet -->
+  <link rel="icon" type="image/svg+xml" href="static/favicon.svg" />
+  <link rel="stylesheet" href="static/css/style.css" />
+</head>
+<body>
+
+  <!-- =======================================================
+       SHOWROOM PARTNER APP HEADER
+       ======================================================= -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <!-- Brand Logo -->
+      <a href="/showroom" class="brand-link" title="CarZoo Dealer Console">
+        <img src="static/img/carzoo_logo.png" alt="CarZoo" class="brand-logo-img" />
+        <span class="brand-badge" style="background: rgba(37, 99, 235, 0.15); border-color: rgba(37, 99, 235, 0.35); color: var(--blue-light);">
+          Dealer Console
+        </span>
+      </a>
+
+      <!-- Actions -->
+      <div class="header-actions">
+        <!-- Mobile App / QR Modal Button -->
+        <button id="btn-header-mobile-app" class="btn-action-pill" onclick="openMobileConnectModal()" title="Use on Mobile Phone (PWA & QR Code)">
+          <svg class="cz-icon cz-icon-sm cz-icon-blue" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          <span>Mobile App</span>
+        </button>
+
+        <span class="badge-pill badge-score" style="font-size: 0.78rem;">
+          <svg class="cz-icon cz-icon-gold" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          Verified Partner Network
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- =======================================================
+       MAIN SHOWROOM APPLICATION CONTAINER
+       ======================================================= -->
+  <main class="showroom-app-main">
+    <div class="container">
+      <div id="showroom-portal-root">
+        <!-- Dynamically rendered via static/js/showroom.js -->
+        <div style="text-align: center; padding: 60px 20px; color: #fff;">
+          <div style="margin-bottom: 14px;">
+            <svg class="cz-icon cz-icon-xl cz-icon-spin cz-icon-gold" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+          </div>
+          <h3>Loading Showroom Partner Console...</h3>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- =======================================================
+       NEW SHOWROOM ONBOARDING MODAL
+       ======================================================= -->
+  <div id="onboarding-modal" class="modal-overlay" role="dialog" aria-modal="true">
+    <div class="modal-dialog" style="max-width: 600px; padding: 30px;">
+      <button class="modal-close-btn" title="Close"><svg class="cz-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+
+      <div style="margin-bottom: 18px;">
+        <span class="badge-pill badge-score">Dealer Onboarding</span>
+        <h3 style="font-family: var(--font-display); font-size: 1.5rem; color: #fff; margin-top: 6px;">Apply for Showroom Verification</h3>
+        <p style="font-size: 0.82rem; color: var(--text-muted);">
+          Our compliance audit team will verify your physical dealership credentials within 24 hours and issue your official Showroom ID & password.
+        </p>
+      </div>
+
+      <form id="onboarding-form" class="portal-form">
+        <div class="form-group">
+          <label class="form-label">Showroom Business Name *</label>
+          <input type="text" id="req-name" class="form-input" placeholder="e.g. Royal Pre-Owned Cars" required />
+        </div>
+
+        <div class="form-grid-3" style="margin-bottom: 0;">
+          <div class="form-group">
+            <label class="form-label">City *</label>
+            <input type="text" id="req-city" class="form-input" placeholder="e.g. Bengaluru" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Owner Name *</label>
+            <input type="text" id="req-owner" class="form-input" placeholder="e.g. Rajesh Kumar" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Phone Number *</label>
+            <input type="tel" id="req-phone" class="form-input" placeholder="e.g. 98450 12345" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Email Address *</label>
+          <input type="email" id="req-email" class="form-input" placeholder="contact@royalpreowned.in" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Physical Showroom Address *</label>
+          <input type="text" id="req-address" class="form-input" placeholder="e.g. 45 Outer Ring Road, Bellandur" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Trade License / GST Number (Optional)</label>
+          <input type="text" id="req-gst" class="form-input" placeholder="e.g. 29AAAAA0000A1Z5" />
+        </div>
+
+        <button type="submit" class="btn-portal-primary" style="margin-top: 10px;">
+          <span>Submit for Verification</span>
+          <span>→</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="portal-toast" class="portal-toast"></div>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom">
+        <div>© 2026 CarZoo Technologies Pvt Ltd • Verified Showroom Partner Network.</div>
+        <div style="display: flex; gap: 20px;">
+          <span>Compliance Guidelines</span>
+          <span>Audit Policy</span>
+          <span>Dealer Support</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Showroom Mobile App Bottom Dock (Visible on Mobile Screens) -->
+  <nav id="showroom-mobile-dock" class="showroom-mobile-dock" aria-label="Showroom Navigation">
+    <button class="showroom-mob-item active" data-tab="inventory">
+      <svg class="cz-icon" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9L2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>
+      <span>Stock</span>
+    </button>
+    <button class="showroom-mob-item" data-tab="add-car">
+      <svg class="cz-icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      <span>Add Car</span>
+    </button>
+    <button class="showroom-mob-item" data-tab="enquiries">
+      <svg class="cz-icon" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+      <span>Leads</span>
+    </button>
+    <button class="showroom-mob-item" data-tab="profile">
+      <svg class="cz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>Profile</span>
+    </button>
+  </nav>
+
+  <!-- Scripts -->
+  <script src="static/js/icons.js"></script>
+  <script src="static/js/qr.js"></script>
+  <script src="static/js/pwa.js"></script>
+  <script src="static/js/mockData.js"></script>
+  <script src="static/js/compress.js"></script>
+  <script src="static/js/showroom.js"></script>
+</body>
+</html>
+
