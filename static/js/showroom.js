@@ -1,3 +1,4 @@
+(function () {
 /**
  * CarZoo Partner — Showroom Management Console Controller
  * Dedicated to verified second-hand car showroom owners to manage inventory,
@@ -6,9 +7,18 @@
  */
 
 // Auto-detect backend API or allow manual override
-const isAndroidApp = window.location.protocol === 'https:' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-const storedApi = localStorage.getItem('carzoo_api_url') || (window.CARZOO_API_BASE || '');
-const API_BASE = storedApi || ((window.location.protocol === 'file:' || isAndroidApp) ? 'http://10.50.15.135:5000' : '');
+if (typeof window.isAndroidApp === 'undefined') {
+  window.isAndroidApp = window.location.protocol === 'https:' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+}
+if (typeof window.storedApi === 'undefined') {
+  window.storedApi = localStorage.getItem('carzoo_api_url') || (window.CARZOO_API_BASE || '');
+}
+if (typeof window.API_BASE === 'undefined') {
+  window.API_BASE = window.storedApi || ((window.location.protocol === 'file:' || window.isAndroidApp) ? 'http://10.50.15.135:5000' : '');
+}
+var isAndroidApp = window.isAndroidApp;
+var storedApi = window.storedApi;
+var API_BASE = window.API_BASE;
 
 const showroomState = {
   token: localStorage.getItem('carzoo_showroom_token') || null,
@@ -71,7 +81,7 @@ async function loginShowroom(showroom_id, password) {
     localStorage.setItem('carzoo_showroom_data', JSON.stringify(data.showroom));
 
     showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Welcome, ${data.showroom.name}!`);
-    renderApp();
+    renderShowroomApp();
     loadDashboardData();
   } catch (err) {
     const isNetworkErr = err.name === 'TypeError' || (err.message && err.message.toLowerCase().includes('fetch'));
@@ -89,7 +99,7 @@ async function loginShowroom(showroom_id, password) {
         localStorage.setItem('carzoo_showroom_data', JSON.stringify(matched));
 
         showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Logged in as ${matched.name} (Preview Mode)`);
-        renderApp();
+        renderShowroomApp();
         loadDashboardData();
         return;
       }
@@ -114,21 +124,21 @@ function showConnectionHelpModal(attemptedId) {
       <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 16px;">
         <span style="display: inline-flex; align-items: center;">${(window.CZIcons ? CZIcons.plug('cz-icon-xl cz-icon-blue') : '')}</span>
         <div>
-          <h3 style="font-family: var(--font-display); font-size: 1.35rem; color: #fff;">Python Server Not Connected</h3>
-          <p style="font-size: 0.8rem; color: var(--gold-glow); font-weight: 700;">Backend server is currently offline</p>
+          <h3 style="font-family: var(--font-display); font-size: 1.35rem; color: #111827;">Python Server Not Connected</h3>
+          <p style="font-size: 0.8rem; color: var(--orange); font-weight: 700;">Backend server is currently offline</p>
         </div>
       </div>
 
-      <div style="font-size: 0.86rem; color: var(--text-light); line-height: 1.6; margin-bottom: 20px;">
+      <div style="font-size: 0.86rem; color: #374151; line-height: 1.6; margin-bottom: 20px;">
         <p style="margin-bottom: 12px;">
           The browser could not reach <code>${API_BASE || 'http://127.0.0.1:5000'}/api/showroom/login</code>. This happens when the Python backend (<code>server.py</code>) is not yet running.
         </p>
 
-        <div style="background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 14px 16px; margin-bottom: 14px;">
-          <strong style="color: #fff;">To connect the live SQLite backend:</strong>
+        <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: var(--radius-sm); padding: 14px 16px; margin-bottom: 14px;">
+          <strong style="color: #111827;">To connect the live SQLite backend:</strong>
           <ol style="margin-left: 20px; margin-top: 8px;">
-            <li>Double-click <strong style="color: var(--blue-light);">run_server.bat</strong> in your project folder.</li>
-            <li>Visit <strong style="color: var(--gold-glow);">http://127.0.0.1:5000/showroom</strong> in your browser.</li>
+            <li>Double-click <strong style="color: #1D4ED8;">run_server.bat</strong> in your project folder.</li>
+            <li>Visit <strong style="color: #EA580C;">http://127.0.0.1:5000/dealer</strong> in your browser.</li>
           </ol>
         </div>
 
@@ -157,8 +167,7 @@ function logoutShowroom() {
   localStorage.removeItem('carzoo_showroom_data');
   const mobDock = document.getElementById('showroom-mobile-dock');
   if (mobDock) mobDock.style.display = 'none';
-  document.body.classList.remove('has-bottom-dock');
-  renderApp();
+  renderShowroomApp();
 }
 
 // -------------------------------------------------------------
@@ -207,7 +216,7 @@ async function loadDashboardData() {
 // -------------------------------------------------------------
 // RENDER ROOT (Login or Dashboard)
 // -------------------------------------------------------------
-function renderApp() {
+function renderShowroomApp() {
   const root = document.getElementById('showroom-portal-root');
   if (!root) return;
 
@@ -217,6 +226,10 @@ function renderApp() {
     renderDashboard();
   }
 }
+window.renderShowroomApp = renderShowroomApp;
+window.showroomState = showroomState;
+window.loginShowroom = loginShowroom;
+window.logoutShowroom = logoutShowroom;
 
 function renderLoginView(container) {
   const mobDock = document.getElementById('showroom-mobile-dock');
@@ -335,75 +348,77 @@ function renderDashboard() {
     <div class="portal-showroom-bar">
       <div class="portal-bar-left">
         <img class="portal-showroom-logo" src="${s.logo || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=120&q=80'}" alt="${s.name}" />
-        <div>
-          <div style="display: flex; align-items: center; gap: 8px;">
+        <div class="portal-bar-info">
+          <div class="portal-bar-name-row">
             <h1 class="portal-bar-title">${s.name}</h1>
-            <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${s.rating || 4.8}</span>
-            <span class="badge-pill" style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; display: inline-flex; align-items: center; gap: 4px;">
-              ${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified Dealer
-            </span>
+            <div class="portal-bar-badges">
+              <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${s.rating || 4.8}</span>
+              <span class="badge-pill badge-dealer-verified" style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #10b981; display: inline-flex; align-items: center; gap: 4px; font-size: 0.65rem; padding: 2px 8px; font-weight: 700; border-radius: 999px;">
+                ${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified
+              </span>
+            </div>
           </div>
           <div class="portal-bar-meta">
-            <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} ${s.address}, ${s.city}</span>
-            <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} ${s.phone}</span>
-            <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.badge('cz-icon-sm cz-icon-gold') : '')} <strong>${s.id}</strong></span>
+            <span class="portal-meta-item">${(window.CZIcons ? CZIcons.location('cz-icon-xs cz-icon-rose') : '')} ${s.city}</span>
+            <span class="portal-meta-item">${(window.CZIcons ? CZIcons.phone('cz-icon-xs cz-icon-blue') : '')} ${s.phone}</span>
+            <span class="portal-meta-item portal-meta-id"><strong>${s.id}</strong></span>
           </div>
         </div>
       </div>
 
       <div class="portal-bar-right">
-        <button id="btn-edit-showroom-header" class="btn-action-pill" style="border-color: var(--gold-glow); color: #fff; background: rgba(245, 158, 11, 0.15);" title="Edit Showroom Details">
-          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.edit('cz-icon-sm') : '')} Edit Showroom Info</span>
+        <button id="btn-edit-showroom-header" class="btn-action-pill btn-showroom-edit" title="Edit Showroom Details">
+          ${(window.CZIcons ? CZIcons.edit('cz-icon-sm') : '')} <span>Edit Info</span>
         </button>
-        <button id="btn-portal-logout" class="btn-action-pill btn-logout-danger" title="Sign out of console">
-          <span style="display: inline-flex; align-items: center; gap: 6px;">Sign Out ${(window.CZIcons ? CZIcons.logout('cz-icon-sm cz-icon-rose') : '')}</span>
+        <button id="btn-portal-logout" class="btn-action-pill btn-showroom-logout btn-logout-danger" title="Sign out of console">
+          ${(window.CZIcons ? CZIcons.logout('cz-icon-sm cz-icon-rose') : '')} <span>Sign Out</span>
         </button>
       </div>
     </div>
 
     ${showroomState.isOffline ? `
       <!-- Server Offline Notice Banner -->
-      <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: var(--radius-md); padding: 12px 18px; margin-bottom: 24px; display: flex; align-items: center; gap: 10px;">
+      <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: var(--radius-md); padding: 10px 14px; margin-bottom: 14px; display: flex; align-items: center; gap: 10px;">
         <span style="display: inline-flex; align-items: center;">${(window.CZIcons ? CZIcons.zap('cz-icon-gold') : '')}</span>
-        <span style="font-size: 0.84rem; color: #fde68a;">
-          <strong>Preview Demo Mode:</strong> Python backend (<code>server.py</code>) is currently offline. Inventory and photos are saved locally in browser storage. To connect the live SQLite database, double-click <strong>run_server.bat</strong>.
+        <span style="font-size: 0.78rem; color: #fde68a;">
+          <strong>Preview Demo Mode:</strong> Offline preview. To connect live backend, double-click <strong>run_server.bat</strong>.
         </span>
       </div>
     ` : ''}
 
-    <!-- Quick Stats Cards Row -->
+    <!-- Quick Stats Cards Row (Compact 4-Tile Strip with Distinct Colors) -->
     <div class="portal-stats-grid">
-      <div class="portal-stat-card">
+      <div class="portal-stat-card stat-card-total">
         <div class="stat-num">${showroomState.inventory.length}</div>
-        <div class="stat-label">Total Stock Listed</div>
+        <div class="stat-label">Total Stock</div>
       </div>
-      <div class="portal-stat-card">
-        <div class="stat-num" style="color: #10b981;">${availableCount}</div>
-        <div class="stat-label">Live & Available</div>
+      <div class="portal-stat-card stat-card-available">
+        <div class="stat-num">${availableCount}</div>
+        <div class="stat-label">Available</div>
       </div>
-      <div class="portal-stat-card">
-        <div class="stat-num" style="color: var(--rose);">${soldCount}</div>
-        <div class="stat-label">Vehicles Sold</div>
+      <div class="portal-stat-card stat-card-sold">
+        <div class="stat-num">${soldCount}</div>
+        <div class="stat-label">Sold</div>
       </div>
-      <div class="portal-stat-card">
-        <div class="stat-num" style="color: var(--blue-light);">${showroomState.enquiries.length}</div>
-        <div class="stat-label">Customer Leads (${newLeadsCount} New)</div>
+      <div class="portal-stat-card stat-card-leads">
+        <div class="stat-num">${showroomState.enquiries.length}</div>
+        <div class="stat-label">Leads</div>
       </div>
     </div>
 
     <!-- Navigation Tabs -->
     <div class="portal-tabs-nav">
       <button class="portal-tab-btn ${showroomState.activeTab === 'inventory' ? 'active' : ''}" data-tab="inventory">
-        <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} Manage Stock (${showroomState.inventory.length})</span>
+        <span class="portal-tab-content">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} <span>Stock (${showroomState.inventory.length})</span></span>
       </button>
       <button class="portal-tab-btn ${showroomState.activeTab === 'add-car' ? 'active' : ''}" data-tab="add-car">
-        <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '')} Add Car & Photo Upload</span>
+        <span class="portal-tab-content">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '')} <span>+ Add Car</span></span>
       </button>
       <button class="portal-tab-btn ${showroomState.activeTab === 'enquiries' ? 'active' : ''}" data-tab="enquiries">
-        <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.inbox('cz-icon-sm') : '')} Buyer Leads Inbox (${showroomState.enquiries.length})</span>
+        <span class="portal-tab-content">${(window.CZIcons ? CZIcons.inbox('cz-icon-sm') : '')} <span>Leads (${showroomState.enquiries.length})</span></span>
       </button>
       <button class="portal-tab-btn ${showroomState.activeTab === 'profile' ? 'active' : ''}" data-tab="profile">
-        <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} Showroom Profile & Settings</span>
+        <span class="portal-tab-content">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} <span>Profile</span></span>
       </button>
     </div>
 
@@ -478,12 +493,12 @@ function renderTabInventory(container) {
 
   container.innerHTML = `
     <div class="portal-inventory-wrap">
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
+      <div class="portal-inventory-head-strip">
         <div>
-          <h2 style="font-family: var(--font-display); font-size: 1.4rem; color: #fff;">Showroom Stock (${showroomState.inventory.length})</h2>
-          <p style="font-size: 0.82rem; color: var(--text-muted);">Manage availability status, pricing, and live marketplace visibility.</p>
+          <h2 class="portal-inventory-title">Showroom Stock (${showroomState.inventory.length})</h2>
+          <p class="portal-inventory-sub">Manage availability status, pricing, and live marketplace visibility.</p>
         </div>
-        <button class="btn-portal-primary" style="padding: 10px 20px; font-size: 0.85rem;" onclick="showroomState.activeTab='add-car'; renderDashboard();">
+        <button class="btn-portal-primary btn-portal-add-top" onclick="showroomState.activeTab='add-car'; renderDashboard();">
           <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '+')} Add New Vehicle</span>
         </button>
       </div>
@@ -497,11 +512,11 @@ function renderTabInventory(container) {
           return `
             <div class="portal-car-item ${isSold ? 'car-sold-dim' : ''}">
               <div class="portal-car-thumb-wrap">
-                <img src="${thumb}" alt="${v.brand} ${v.model}" />
-                <span class="badge-pill ${isSold ? 'badge-sold' : (isReserved ? 'badge-reserved' : 'badge-score')}">
+                <img src="${thumb}" alt="${v.brand} ${v.model}" loading="lazy" />
+                <span class="badge-pill ${isSold ? 'badge-sold' : (isReserved ? 'badge-reserved' : 'badge-available')}">
                   ${v.status}
                 </span>
-                <span class="car-photo-count-badge" style="display: inline-flex; align-items: center; gap: 4px;">
+                <span class="car-photo-count-badge">
                   ${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${v.images?.length || 1} Photos
                 </span>
               </div>
@@ -511,23 +526,21 @@ function renderTabInventory(container) {
                 <div class="portal-car-variant">${v.variant || 'Standard'}</div>
 
                 <div class="portal-specs-chips">
-                  <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.speed('cz-icon-sm cz-icon-gold') : '')} ${Number(v.kmDriven).toLocaleString('en-IN')} km</span>
-                  <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.fuel('cz-icon-sm') : '')} ${v.fuel}</span>
-                  <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} ${v.transmission}</span>
-                  <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.user('cz-icon-sm') : '')} ${v.owners} Owner</span>
+                  <span class="portal-spec-pill">${Number(v.kmDriven).toLocaleString('en-IN')} km</span>
+                  <span class="portal-spec-pill">${v.fuel}</span>
+                  <span class="portal-spec-pill">${v.transmission}</span>
+                  <span class="portal-spec-pill">${v.owners} Owner</span>
                 </div>
 
                 <div class="portal-price-tag">${formatPrice(v.price)}</div>
 
                 <div class="portal-car-actions">
-                  <div style="display: flex; gap: 8px; width: 100%;">
-                    <button class="btn-action-sm btn-status-toggle" data-car-id="${v.id}" data-current="${v.status}" title="Change Status" style="display: inline-flex; align-items: center; gap: 6px;">
-                      ${isSold ? (window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') + ' Mark Available' : 'Mark Available') : (window.CZIcons ? CZIcons.soldDot('cz-icon-sm') + ' Mark Sold' : 'Mark Sold')}
-                    </button>
-                    <button class="btn-action-sm btn-delete-car" data-car-id="${v.id}" title="Delete Vehicle" style="display: inline-flex; align-items: center; gap: 4px;">
-                      ${(window.CZIcons ? CZIcons.trash('cz-icon-sm') : '')} Delete
-                    </button>
-                  </div>
+                  <button class="btn-portal-item-action btn-status-toggle ${isSold ? 'btn-status-available' : 'btn-status-sold'}" data-car-id="${v.id}" data-current="${v.status}" title="Change Status">
+                    ${isSold ? (window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') + ' <span>Mark Available</span>' : '<span>Mark Available</span>') : (window.CZIcons ? CZIcons.soldDot('cz-icon-sm') + ' <span>Mark Sold</span>' : '<span>Mark Sold</span>')}
+                  </button>
+                  <button class="btn-portal-item-action btn-delete-car" data-car-id="${v.id}" title="Delete Vehicle">
+                    ${(window.CZIcons ? CZIcons.trash('cz-icon-sm') : '')} <span>Delete</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -604,7 +617,7 @@ function renderTabAddCar(container) {
     <div class="add-car-card">
       <div style="margin-bottom: 24px;">
         <span class="badge-pill badge-score">Vehicle Listing Form</span>
-        <h2 style="font-family: var(--font-display); font-size: 1.5rem; color: #fff; margin-top: 6px;">Add a Pre-Owned Vehicle to Showroom Stock</h2>
+        <h2 style="font-family: var(--font-display); font-size: 1.5rem; color: #111827; margin-top: 6px;">Add a Pre-Owned Vehicle to Showroom Stock</h2>
         <p style="font-size: 0.85rem; color: var(--text-muted);">
           Fill in accurate vehicle details and capture or upload up to 5 clear car photos. Photos are automatically compressed to ~0.5 MB each to save database space while maintaining crystal clarity.
         </p>
@@ -938,7 +951,7 @@ function renderTabEnquiries(container) {
   container.innerHTML = `
     <div class="enquiries-tab-wrap">
       <div style="margin-bottom: 18px;">
-        <h2 style="font-family: var(--font-display); font-size: 1.4rem; color: #fff;">Buyer Enquiries (${showroomState.enquiries.length})</h2>
+        <h2 style="font-family: var(--font-display); font-size: 1.4rem; color: #111827;">Buyer Enquiries (${showroomState.enquiries.length})</h2>
         <p style="font-size: 0.82rem; color: var(--text-muted);">Respond to interested buyers immediately via direct phone call or WhatsApp.</p>
       </div>
 
@@ -974,8 +987,8 @@ function renderTabEnquiries(container) {
               <div class="enquiry-car-pill">
                 <img src="${enq.carThumb}" alt="" />
                 <div>
-                  <div style="font-weight: 800; color: #fff;">${enq.carTitle}</div>
-                  <div style="font-size: 0.8rem; color: var(--gold-glow); font-weight: 700;">${formatPrice(enq.carPrice)}</div>
+                  <div style="font-weight: 800; color: #111827;">${enq.carTitle}</div>
+                  <div style="font-size: 0.82rem; color: #EA580C; font-weight: 800;">${formatPrice(enq.carPrice)}</div>
                 </div>
               </div>
 
@@ -1039,7 +1052,7 @@ function renderTabProfile(container) {
               ${(window.CZIcons ? CZIcons.check('cz-icon-xs cz-icon-emerald') : '')} Pre-Audited Showroom
             </span>
           </div>
-          <h2 style="font-family: var(--font-display); font-size: 1.6rem; color: #fff; margin-top: 8px;">
+          <h2 style="font-family: var(--font-display); font-size: 1.6rem; color: #111827; margin-top: 8px;">
             Edit Showroom Profile & Contact Details
           </h2>
           <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">
@@ -1047,10 +1060,10 @@ function renderTabProfile(container) {
           </p>
         </div>
 
-        <div style="text-align: right; background: rgba(0, 0, 0, 0.25); padding: 10px 16px; border-radius: var(--radius-md); border: 1px solid var(--border-subtle);">
+        <div style="text-align: right; background: #F9FAFB; padding: 10px 16px; border-radius: var(--radius-md); border: 1px solid #E5E7EB;">
           <div style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.8px;">Verified Showroom ID</div>
-          <div style="font-family: var(--font-display); font-size: 1.3rem; font-weight: 900; color: var(--gold-glow);">${s.id}</div>
-          <div style="font-size: 0.72rem; color: #10b981; display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end;">${(window.CZIcons ? CZIcons.shieldCheck('cz-icon-xs cz-icon-emerald') : '')} Verified Partner Network</div>
+          <div style="font-family: var(--font-display); font-size: 1.3rem; font-weight: 900; color: #EA580C;">${s.id}</div>
+          <div style="font-size: 0.72rem; color: #16A34A; display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end;">${(window.CZIcons ? CZIcons.shieldCheck('cz-icon-xs cz-icon-emerald') : '')} Verified Partner Network</div>
         </div>
       </div>
 
@@ -1291,14 +1304,26 @@ async function saveShowroomProfile() {
   }
 }
 
+// Expose needed globals for inline event handlers and router
+window.showroomState = showroomState;
+window.renderDashboard = renderDashboard;
+window.renderShowroomApp = renderShowroomApp;
+window.loadDashboardData = loadDashboardData;
+
+function initShowroomApp() {
+  renderShowroomApp();
+  if (showroomState.showroom) {
+    loadDashboardData();
+  }
+}
+window.initShowroomApp = initShowroomApp;
+
 // -------------------------------------------------------------
 // APP INITIALIZATION
 // -------------------------------------------------------------
 window.addEventListener('DOMContentLoaded', () => {
-  renderApp();
-
-  if (showroomState.showroom) {
-    loadDashboardData();
+  if (document.getElementById('showroom-portal-root')) {
+    initShowroomApp();
   }
 
   // Close modal button
@@ -1341,3 +1366,4 @@ window.addEventListener('DOMContentLoaded', () => {
     };
   }
 });
+})();

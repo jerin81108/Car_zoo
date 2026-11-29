@@ -7,13 +7,49 @@ import subprocess
 from PIL import Image
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-BASE_APK = os.path.join(BASE_DIR, 'template_base.apk')
+BASE_APK = os.path.join(BASE_DIR, 'original_base.apk')
 KEYSTORE = os.path.join(BASE_DIR, 'carzoo_release.keystore')
-KEY_P12 = os.path.join(BASE_DIR, 'carzoo_key.p12')
-JDK_JARSIGNER = r"C:\Program Files\Java\jdk-17\bin\jarsigner.exe"
+ANDROID_BUILD_TOOLS = r"C:\Users\bluef\AppData\Local\Android\Sdk\build-tools\35.0.0"
+ZIPALIGN = os.path.join(ANDROID_BUILD_TOOLS, "zipalign.exe")
+APKSIGNER = os.path.join(ANDROID_BUILD_TOOLS, "apksigner.bat")
 
-# Import V2 signer
-from v2_signer import sign_apk_v2
+
+def patch_sdk_versions(b, target_sdk=34):
+    """
+    Patches compileSdkVersion, platformBuildVersionCode, and targetSdkVersion
+    from 36 (Android 16 preview) down to 34 (Android 14 stable release).
+    Prevents INSTALL_PARSE_FAILED_BAD_MANIFEST on release Android phones.
+    """
+    b = bytearray(b)
+    sp_size = struct.unpack_from('<I', b, 12)[0]
+    rm_size = struct.unpack_from('<I', b, 8 + sp_size + 4)[0]
+    p = 8 + sp_size + rm_size
+
+    sp_type, sp_sz = struct.unpack_from('<II', b, 8)
+    sc, stc, flags, s_start, st_start = struct.unpack_from('<IIIII', b, 16)
+    offsets = [struct.unpack_from('<I', b, 36 + i*4)[0] for i in range(sc)]
+    strings = []
+    for off in offsets:
+        pos = 8 + s_start + off
+        l = struct.unpack_from('<H', b, pos)[0]
+        strings.append(b[pos+2 : pos+2+l*2].decode('utf-16le', errors='replace'))
+
+    while p < len(b):
+        ctype, csize = struct.unpack_from('<II', b, p)
+        if ctype == 0x00100102:
+            line, comm, ns, name = struct.unpack_from('<IIII', b, p+8)
+            elem = strings[name]
+            a_start, a_size, a_count = struct.unpack_from('<HHH', b, p+24)[:3]
+            attr_p = p + 16 + a_start
+            for i in range(a_count):
+                entry_p = attr_p + i*20
+                ns_i, name_i, raw_val, val_size, val_res0, val_type, val_data = struct.unpack('<IIIHBB I', b[entry_p : entry_p + 20])
+                name_s = strings[name_i] if name_i < len(strings) else f'res_{name_i}'
+                if name_s in ['targetSdkVersion', 'compileSdkVersion', 'platformBuildVersionCode', 'platformBuildVersionName']:
+                    struct.pack_into('<I', b, entry_p + 16, target_sdk)
+        p += csize
+    return bytes(b)
+
 
 def reconstruct_axml(axml_data, string_replacements=None):
     """
@@ -76,7 +112,8 @@ def reconstruct_axml(axml_data, string_replacements=None):
     total_size = 8 + len(new_sp_chunk) + len(rest_data)
     new_root_header = struct.pack('<II', 0x00080003, total_size)
     
-    return new_root_header + new_sp_chunk + rest_data
+    rebuilt = new_root_header + new_sp_chunk + rest_data
+    return patch_sdk_versions(rebuilt, target_sdk=34)
 
 
 def generate_resized_icons(icon_path):
@@ -100,108 +137,47 @@ def generate_resized_icons(icon_path):
     return results
 
 
-def zipalign_apk(apk_path, aligned_path, alignment=4):
-    """
-    Aligns uncompressed zip entries (such as resources.arsc) to 4-byte boundaries.
-    Maintains Scheme v1 signature integrity while satisfying Android's mmap() requirement.
-    """
-    with open(apk_path, 'rb') as f:
-        in_bytes = f.read()
-
-    in_buf = io.BytesIO(in_bytes)
-    in_z = zipfile.ZipFile(in_buf, 'r')
-    entries = sorted(in_z.infolist(), key=lambda x: x.header_offset)
-
-    out_buf = io.BytesIO()
-    out_z = zipfile.ZipFile(out_buf, 'w')
-
-    for item in entries:
-        raw_data = in_z.read(item.filename)
-        zi = zipfile.ZipInfo(item.filename)
-        zi.compress_type = item.compress_type
-        zi.date_time = item.date_time
-        zi.comment = item.comment
-
-        if item.compress_type == 0:
-            # Uncompressed: align data offset to 4-byte boundary
-            cur_fp = out_buf.tell()
-            header_base = 30 + len(item.filename.encode('utf-8'))
-            pad = (alignment - ((cur_fp + header_base) % alignment)) % alignment
-            if pad > 0:
-                zi.extra = b'\x00' * pad
-        else:
-            zi.extra = item.extra
-
-        out_z.writestr(zi, raw_data)
-
-    out_z.close()
-    in_z.close()
-
-    with open(aligned_path, 'wb') as f:
-        f.write(out_buf.getvalue())
-
-
-def package_apk(target_apk_path, app_type='buyer'):
+def build_unified_carzoo_apk(target_apk_path):
     print(f"\n=======================================================")
-    print(f" Packaging {target_apk_path} ({app_type.upper()})")
+    print(f" Packaging Unified CarZoo APK: {target_apk_path}")
     print(f"=======================================================")
 
-    is_buyer = (app_type == 'buyer')
-    icon_source = os.path.join(BASE_DIR, 'static', 'img', 'icon_buyer_512.png' if is_buyer else 'icon_showroom_512.png')
+    icon_source = os.path.join(BASE_DIR, 'static', 'img', 'icon_buyer_512.png')
     icons_by_dpi = generate_resized_icons(icon_source)
 
-    # Read base APK
     with zipfile.ZipFile(BASE_APK, 'r') as base_z:
         base_namelist = set(base_z.namelist())
-        
-        # Prepare overrides
         overrides = {}
 
-        # 1. AndroidManifest.xml
+        # 1. AndroidManifest.xml: targetSdk=34 (Android 14 Stable), release platform codename 'REL'
         orig_manifest = base_z.read('AndroidManifest.xml')
-        pkg_name = 'com.carzoo.buyer' if is_buyer else 'com.carzoo.showroom'
         manifest_replacements = {
-            'com.autohub.marketplace': pkg_name,
-            'com.carzoo.buyer': pkg_name,
-            'com.carzoo.showroom': pkg_name,
-            'com.autohub.marketplace.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION': f'{pkg_name}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION',
-            'com.carzoo.buyer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION': f'{pkg_name}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION',
-            'com.carzoo.showroom.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION': f'{pkg_name}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION',
-            'com.autohub.marketplace.androidx-startup': f'{pkg_name}.androidx-startup',
-            'com.carzoo.buyer.androidx-startup': f'{pkg_name}.androidx-startup',
-            'com.carzoo.showroom.androidx-startup': f'{pkg_name}.androidx-startup',
-            'com.autohub.marketplace.fileprovider': f'{pkg_name}.fileprovider',
-            'com.carzoo.buyer.fileprovider': f'{pkg_name}.fileprovider',
-            'com.carzoo.showroom.fileprovider': f'{pkg_name}.fileprovider'
+            '16': 'REL'  # Replace Android preview codename with release platform codename 'REL'
         }
         overrides['AndroidManifest.xml'] = reconstruct_axml(orig_manifest, manifest_replacements)
 
-        # 2. resources.arsc (Must be uncompressed!)
+        # 2. resources.arsc: application label 'CarZoo' (Must be uncompressed!)
         orig_arsc = base_z.read('resources.arsc')
-        if not is_buyer:
-            # Replace 'CarZoo' (6 bytes) with 'Dealer' (6 bytes)
-            overrides['resources.arsc'] = orig_arsc.replace(b'\x06\x06CarZoo\x00', b'\x06\x06Dealer\x00')
-        else:
-            overrides['resources.arsc'] = orig_arsc.replace(b'\x06\x06Dealer\x00', b'\x06\x06CarZoo\x00')
+        overrides['resources.arsc'] = orig_arsc.replace(b'\x06\x06Dealer\x00', b'\x06\x06CarZoo\x00')
 
-        # 3. capacitor.config.json
-        cap_cfg = f'''{{
-\t"appId": "{pkg_name}",
-\t"appName": "{"CarZoo" if is_buyer else "CarZoo Partner"}",
+        # 3. capacitor.config.json: Single unified CarZoo application configuration
+        cap_cfg = '''{
+\t"appId": "com.autohub.marketplace",
+\t"appName": "CarZoo",
 \t"webDir": "dist",
 \t"bundledWebRuntime": false,
-\t"server": {{
+\t"server": {
 \t\t"androidScheme": "https"
-\t}},
-\t"android": {{
-\t\t"backgroundColor": "#0b0f19",
+\t},
+\t"android": {
+\t\t"backgroundColor": "#FFFFFF",
 \t\t"allowMixedContent": true,
 \t\t"captureInput": true
-\t}}
-}}'''
+\t}
+}'''
         overrides['assets/capacitor.config.json'] = cap_cfg.encode('utf-8')
 
-        # 4. Launcher Icons (mipmaps)
+        # 4. Launcher Icons (all DPIs)
         for dpi, icon_bytes in icons_by_dpi.items():
             for suffix in ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']:
                 key = f'res/mipmap-{dpi}-v4/{suffix}'
@@ -209,15 +185,26 @@ def package_apk(target_apk_path, app_type='buyer'):
                     overrides[key] = icon_bytes
 
         # 5. Web Assets in assets/public/
-        html_src = os.path.join(BASE_DIR, 'buyer.html' if is_buyer else 'showroom.html')
-        with open(html_src, 'rb') as f:
-            overrides['assets/public/index.html'] = f.read()
+        with open(os.path.join(BASE_DIR, 'index.html'), 'rb') as f:
+            index_bytes = f.read()
+            overrides['assets/public/index.html'] = index_bytes
 
-        manifest_file = 'manifest_buyer.json' if is_buyer else 'manifest_showroom.json'
-        with open(os.path.join(BASE_DIR, manifest_file), 'rb') as f:
+        with open(os.path.join(BASE_DIR, 'buyer.html'), 'rb') as f:
+            buyer_bytes = f.read()
+            overrides['assets/public/buyer.html'] = buyer_bytes
+            overrides['assets/public/people.html'] = buyer_bytes
+
+        with open(os.path.join(BASE_DIR, 'dealer.html'), 'rb') as f:
+            dealer_bytes = f.read()
+            overrides['assets/public/dealer.html'] = dealer_bytes
+            overrides['assets/public/showroom.html'] = dealer_bytes
+
+        # Mobile route in APK points to unified index.html
+        overrides['assets/public/mobile.html'] = index_bytes
+
+        with open(os.path.join(BASE_DIR, 'manifest.json'), 'rb') as f:
             manifest_content = f.read()
             overrides['assets/public/manifest.json'] = manifest_content
-            overrides[f'assets/public/{manifest_file}'] = manifest_content
 
         # Include all files from static/
         static_dir = os.path.join(BASE_DIR, 'static')
@@ -229,13 +216,14 @@ def package_apk(target_apk_path, app_type='buyer'):
                     overrides[f'assets/public/{rel_path}'] = f.read()
 
         # Build initial unsigned APK zip
-        temp_unsigned = target_apk_path + '.unsigned'
-        temp_aligned = target_apk_path + '.aligned'
-        
+        temp_unsigned = target_apk_path + '.unsigned.apk'
+        temp_aligned = target_apk_path + '.aligned.apk'
+
         with zipfile.ZipFile(temp_unsigned, 'w') as out_z:
             all_entries = {}
             for item in base_z.infolist():
                 name = item.filename
+                # Strip old signatures and stale public assets
                 if name.startswith('META-INF/') and (name.endswith('.SF') or name.endswith('.RSA') or name.endswith('.DSA') or name.endswith('MANIFEST.MF')):
                     continue
                 if name.startswith('assets/public/'):
@@ -256,38 +244,57 @@ def package_apk(target_apk_path, app_type='buyer'):
 
     print(f"Repackaged unsigned APK: {temp_unsigned} ({os.path.getsize(temp_unsigned):,} bytes)")
 
-    # Step 1: Sign with jarsigner (Scheme v1)
-    print("Signing APK with jarsigner (Scheme v1)...")
-    sign_cmd = [
-        JDK_JARSIGNER,
-        "-keystore", KEYSTORE,
-        "-storepass", "password123",
-        "-keypass", "password123",
-        "-sigalg", "SHA256withRSA",
-        "-digestalg", "SHA-256",
+    # Step 1: 4-Byte ZipAlign using official Android SDK zipalign.exe
+    print(f"Running official Android SDK zipalign: {ZIPALIGN}")
+    align_cmd = [
+        ZIPALIGN,
+        "-p", "-f", "4",
         temp_unsigned,
-        "carzoo"
+        temp_aligned
     ]
-    res = subprocess.run(sign_cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        print("Signing failed:", res.stderr)
-        raise RuntimeError(f"jarsigner failed: {res.stderr}")
+    a_res = subprocess.run(align_cmd, capture_output=True, text=True)
+    if a_res.returncode != 0:
+        print("Zipalign error:", a_res.stderr)
+        raise RuntimeError(f"zipalign failed: {a_res.stderr}")
+    print(f"Zipalign succeeded: {temp_aligned} ({os.path.getsize(temp_aligned):,} bytes)")
 
-    # Step 2: Zipalign to align resources.arsc on 4-byte boundary
-    print("Running zipalign (4-byte alignment)...")
-    zipalign_apk(temp_unsigned, temp_aligned, alignment=4)
+    # Step 2: Dual-Sign (v1 + v2 + v3) using official Android SDK apksigner.bat
+    print(f"Signing APK using official Android SDK apksigner: {APKSIGNER}")
+    sign_cmd = [
+        APKSIGNER,
+        "sign",
+        "--ks", KEYSTORE,
+        "--ks-key-alias", "carzoo",
+        "--ks-pass", "pass:password123",
+        "--key-pass", "pass:password123",
+        "--min-sdk-version", "21",
+        "--v1-signing-enabled", "true",
+        "--v2-signing-enabled", "true",
+        "--v3-signing-enabled", "true",
+        "--out", target_apk_path,
+        temp_aligned
+    ]
+    s_res = subprocess.run(sign_cmd, capture_output=True, text=True)
+    if s_res.returncode != 0:
+        print("apksigner error:", s_res.stderr)
+        raise RuntimeError(f"apksigner failed: {s_res.stderr}")
+    print(f"apksigner succeeded: {target_apk_path} ({os.path.getsize(target_apk_path):,} bytes)")
 
-    # Verify v1 signature on aligned file
-    verify_cmd = [JDK_JARSIGNER, "-verify", temp_aligned]
+    # Step 3: Verify APK with apksigner
+    print("Verifying signed APK with apksigner...")
+    verify_cmd = [
+        APKSIGNER,
+        "verify",
+        "-v",
+        "--print-certs",
+        target_apk_path
+    ]
     v_res = subprocess.run(verify_cmd, capture_output=True, text=True)
-    if "jar verified." not in v_res.stdout:
-        print("Verification warning:", v_res.stdout)
-    else:
-        print("Scheme v1 (JAR signature) verified OK on aligned APK!")
-
-    # Step 3: Apply APK Signature Scheme v2 block
-    print("Applying APK Signature Scheme v2 block...")
-    sign_apk_v2(temp_aligned, target_apk_path, KEY_P12, "password123")
+    print("Verification Output:")
+    print(v_res.stdout)
+    if v_res.returncode != 0:
+        print("Verification warning/error:", v_res.stderr)
+        raise RuntimeError("Verification failed")
 
     # Clean up temp files
     if os.path.exists(temp_unsigned):
@@ -295,18 +302,12 @@ def package_apk(target_apk_path, app_type='buyer'):
     if os.path.exists(temp_aligned):
         os.remove(temp_aligned)
 
-    print(f"SUCCESS: Created Dual-Signed (v1 + v2), 4-byte Aligned APK: {target_apk_path} ({os.path.getsize(target_apk_path):,} bytes)")
+    print(f"\n=======================================================")
+    print(f" SUCCESS: Unified CarZoo APK Ready & Verified!")
+    print(f" File: {target_apk_path} ({os.path.getsize(target_apk_path):,} bytes)")
+    print(f"=======================================================")
 
 
 if __name__ == '__main__':
-    buyer_apk = os.path.join(BASE_DIR, 'CarZoo_Buyer.apk')
-    showroom_apk = os.path.join(BASE_DIR, 'CarZoo_Showroom.apk')
-
-    package_apk(buyer_apk, app_type='buyer')
-    package_apk(showroom_apk, app_type='showroom')
-
-    print("\n=======================================================")
-    print(" BOTH APKS SUCCESSFULLY GENERATED, ALIGNED & DUAL-SIGNED!")
-    print(f" [1] {buyer_apk}")
-    print(f" [2] {showroom_apk}")
-    print("=======================================================")
+    unified_apk = os.path.join(BASE_DIR, 'CarZoo.apk')
+    build_unified_carzoo_apk(unified_apk)

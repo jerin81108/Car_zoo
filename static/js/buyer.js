@@ -1,3 +1,4 @@
+(function () {
 /**
  * CarZoo — Certified Automotive Marketplace Controller (Buyer App)
  * Handles vehicle browsing, search, multi-criteria filtering, detail modals,
@@ -6,9 +7,18 @@
  */
 
 // Auto-detect backend API or allow manual override
-const isAndroidApp = window.location.protocol === 'https:' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-const storedApi = localStorage.getItem('carzoo_api_url') || (window.CARZOO_API_BASE || '');
-const API_BASE = storedApi || ((window.location.protocol === 'file:' || isAndroidApp) ? 'http://10.50.15.135:5000' : '');
+if (typeof window.isAndroidApp === 'undefined') {
+  window.isAndroidApp = window.location.protocol === 'https:' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+}
+if (typeof window.storedApi === 'undefined') {
+  window.storedApi = localStorage.getItem('carzoo_api_url') || (window.CARZOO_API_BASE || '');
+}
+if (typeof window.API_BASE === 'undefined') {
+  window.API_BASE = window.storedApi || ((window.location.protocol === 'file:' || window.isAndroidApp) ? 'http://10.50.15.135:5000' : '');
+}
+var isAndroidApp = window.isAndroidApp;
+var storedApi = window.storedApi;
+var API_BASE = window.API_BASE;
 
 const state = {
   vehicles: [],
@@ -80,7 +90,7 @@ async function loadMarketplaceData() {
     }
 
     populateShowroomDropdowns();
-    renderApp();
+    renderMarketplaceApp();
   } catch (err) {
     console.warn('Backend server offline or unreachable. Loading mock marketplace seed data...', err);
 
@@ -99,7 +109,7 @@ async function loadMarketplaceData() {
     state.vehicles = [...localCars, ...(window.CARZOO_MOCK_VEHICLES || [])];
     state.showrooms = window.CARZOO_MOCK_SHOWROOMS || [];
     populateShowroomDropdowns();
-    renderApp();
+    renderMarketplaceApp();
   }
 }
 
@@ -225,7 +235,7 @@ function renderCarsGrid() {
     container.innerHTML = `
       <div class="no-results-box" style="grid-column: 1 / -1; text-align: center; padding: 60px 20px; background: var(--bg-card); border-radius: var(--radius-lg); border: 1px solid var(--border-subtle);">
         <div style="margin-bottom: 14px;"><svg class="cz-icon cz-icon-xl" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></div>
-        <h3 style="font-family: var(--font-display); font-size: 1.4rem; color: #fff; margin-bottom: 8px;">No Vehicles Found Matching Your Criteria</h3>
+        <h3 style="font-family: var(--font-display); font-size: 1.4rem; color: #111827; margin-bottom: 8px;">No Vehicles Found Matching Your Criteria</h3>
         <p style="color: var(--text-muted); font-size: 0.9rem; max-width: 480px; margin: 0 auto 20px;">Try adjusting your price range, clearing some filters, or selecting "All Cars".</p>
         <button id="btn-reset-filters-empty" class="btn-card-primary" style="padding: 10px 24px; margin: 0 auto;">Reset All Filters</button>
       </div>
@@ -263,8 +273,10 @@ function renderCarsGrid() {
 
           <span class="car-photo-badge">${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${v.images?.length || 1} Photos</span>
 
-          <button class="btn-wishlist-toggle ${isWishlisted ? 'active' : ''}" data-wishlist-id="${v.id}" title="${isWishlisted ? 'Remove from Wishlist' : 'Add to Wishlist'}">
-            ${isWishlisted ? (window.CZIcons ? CZIcons.heart('cz-icon-rose cz-icon-fill') : '') : (window.CZIcons ? CZIcons.heartOutline() : '')}
+          <button class="btn-wishlist-toggle ${isWishlisted ? 'active' : ''}" data-wishlist-id="${v.id}" title="${isWishlisted ? 'Remove from Saved' : 'Save to Wishlist'}" aria-label="Save to Wishlist">
+            <svg viewBox="0 0 24 24" style="width: 20px; height: 20px; fill: ${isWishlisted ? '#E2253E' : 'none'}; stroke: #E2253E; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;">
+              <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
+            </svg>
           </button>
         </div>
 
@@ -274,48 +286,50 @@ function renderCarsGrid() {
             <div class="car-variant">${v.variant || 'Standard'}</div>
           </div>
 
-          <div class="car-specs-grid">
-            <span class="spec-badge">${(window.CZIcons ? CZIcons.speed('cz-icon-sm cz-icon-gold') : '')} ${formatKM(v.kmDriven)}</span>
-            <span class="spec-badge">${(window.CZIcons ? CZIcons.fuel('cz-icon-sm') : '')} ${v.fuel}</span>
-            <span class="spec-badge">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} ${v.transmission}</span>
-            <span class="spec-badge">${(window.CZIcons ? CZIcons.user('cz-icon-sm') : '')} ${v.owners} Owner</span>
-            <span class="spec-badge">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} ${sCity}</span>
+          <div class="car-specs-summary">
+            <span class="spec-point">${formatKM(v.kmDriven)}</span>
+            <span class="spec-separator">•</span>
+            <span class="spec-point">${v.fuel}</span>
+            <span class="spec-separator">•</span>
+            <span class="spec-point">${v.transmission}</span>
+          </div>
+          <div class="car-location-tag">
+            <span>${v.owners} Owner</span>
+            <span class="spec-separator">•</span>
+            <span style="display: inline-flex; align-items: center; gap: 2px;">${(window.CZIcons ? CZIcons.location('cz-icon-xs cz-icon-rose') : '')} ${sCity}</span>
           </div>
 
           <div class="car-price-row">
             <div>
               <div class="car-price">${formatPrice(v.price)}</div>
-              <div class="car-emi">EMI from <strong>${emi}</strong></div>
+              <div class="car-emi">EMI <strong>${emi}</strong></div>
             </div>
-            <div style="text-align: right;">
-              <span style="font-size: 0.72rem; color: #10b981; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} 1-Yr Warranty</span>
+            <div class="car-warranty-badge">
+              <span>${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} 1-Yr Warranty</span>
             </div>
           </div>
 
           <!-- Verified Showroom Attribution Bar -->
           <div class="car-showroom-sub">
-            <span style="display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} <strong>${sName}</strong></span>
-            <span style="color: #10b981; margin-left: 4px; display: inline-flex; align-items: center; gap: 3px;" title="Verified Showroom Partner">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified</span>
+            <span class="showroom-name-text">${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} <strong>${sName}</strong></span>
+            <span style="color: #10b981; margin-left: 4px; display: inline-flex; align-items: center; gap: 2px;" title="Verified Showroom Partner">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified</span>
           </div>
 
           <!-- Direct Showroom Phone & WhatsApp Contact Bar -->
           <div class="car-direct-contact-row">
             <a href="${telUrl}" class="btn-card-call" title="Call Showroom Directly">
-              <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} Call Showroom</span>
+              <span>${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} Call</span>
             </a>
             <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn-card-wa" title="Chat on WhatsApp">
-              <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald cz-icon-fill') : '')} WhatsApp</span>
+              <span>${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald cz-icon-fill') : '')} WhatsApp</span>
             </a>
           </div>
 
-          <!-- Card Actions (Details & Compare) -->
+          <!-- Card Actions (Full Width Details) -->
           <div class="car-card-actions">
-            <button class="btn-card-primary btn-view-car" data-car-id="${v.id}">
+            <button class="btn-card-primary btn-view-car" data-car-id="${v.id}" style="width: 100%; justify-content: center;">
               <span>View Full Details</span>
               <span>→</span>
-            </button>
-            <button class="btn-card-compare ${isCompared ? 'active' : ''}" data-compare-id="${v.id}">
-              ${isCompared ? (window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') + ' Added' : 'Added') : (window.CZIcons ? CZIcons.plus('cz-icon-sm') + ' Compare' : '+ Compare')}
             </button>
           </div>
         </div>
@@ -327,6 +341,16 @@ function renderCarsGrid() {
 }
 
 function attachCardEvents() {
+  // Whole card click opens detail modal (Flipkart/Amazon behavior)
+  document.querySelectorAll('.car-card').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('button') || e.target.closest('a') || e.target.closest('.btn-wishlist-toggle')) {
+        return;
+      }
+      openVehicleDetailModal(card.getAttribute('data-id'));
+    });
+  });
+
   document.querySelectorAll('.btn-view-car').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -334,17 +358,20 @@ function attachCardEvents() {
     });
   });
 
-  document.querySelectorAll('.btn-card-compare').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleCompare(btn.getAttribute('data-compare-id'));
-    });
-  });
-
   document.querySelectorAll('.btn-wishlist-toggle').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       toggleWishlist(btn.getAttribute('data-wishlist-id'));
+    });
+  });
+
+  // Prevent sticky active/focus resize on Call & WhatsApp touch
+  document.querySelectorAll('.btn-card-call, .btn-card-wa, .btn-detail-contact').forEach((btn) => {
+    btn.addEventListener('touchend', () => {
+      setTimeout(() => btn.blur(), 80);
+    });
+    btn.addEventListener('click', () => {
+      setTimeout(() => btn.blur(), 80);
     });
   });
 }
@@ -415,7 +442,7 @@ async function openVehicleDetailModal(carId) {
   const container = document.getElementById('detail-modal-dynamic-content');
   if (!modal || !container) return;
 
-  container.innerHTML = `<div style="text-align: center; padding: 40px; color: #fff;">Loading vehicle details...</div>`;
+  container.innerHTML = `<div style="text-align: center; padding: 40px; color: #4B5563;">Loading vehicle details...</div>`;
   modal.classList.add('open');
 
   let v = null;
@@ -468,115 +495,119 @@ async function openVehicleDetailModal(carId) {
 
   container.innerHTML = `
     <div class="detail-modal-layout">
-      <!-- Gallery Column -->
-      <div class="detail-gallery-col">
-        <div class="detail-main-img-box">
-          <img id="detail-active-img" src="${photos[0]}" alt="${v.brand} ${v.model}" />
-          <span class="detail-score-tag">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${v.inspectionScore || 98}/100 Certified</span>
-        </div>
-
-        <div class="detail-thumbnails-row">
-          ${photos.map((img, i) => `
-            <div class="detail-thumb-item ${i === 0 ? 'active' : ''}" data-thumb-src="${img}">
-              <img src="${img}" alt="" />
+      <!-- Top Title, Price & Quick Contact Actions (Directly visible on all devices) -->
+      <div class="detail-hero-header">
+        <div class="detail-title-row">
+          <div>
+            <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap;">
+              <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${v.inspectionScore || 98}/100 Inspected</span>
+              <span class="badge-pill" style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; font-size: 0.65rem; padding: 2px 6px;">1-Yr Warranty</span>
             </div>
-          `).join('')}
-        </div>
-
-        <!-- Trust Guarantees -->
-        <div class="detail-guarantees-bar">
-          <div class="guarantee-pill" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.shieldCheck('cz-icon-sm cz-icon-gold') : '')} 200+ Point Inspected</div>
-          <div class="guarantee-pill" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.document('cz-icon-sm cz-icon-gold') : '')} Clean RC & Title Transfer</div>
-          <div class="guarantee-pill" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm cz-icon-gold') : '')} 1-Year Comprehensive Warranty</div>
-          <div class="guarantee-pill" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} 7-Day Money Back Guarantee</div>
-        </div>
-
-        <!-- Description & Features -->
-        <div style="margin-top: 24px;">
-          <h4 style="font-family: var(--font-display); font-size: 1.15rem; color: #fff; margin-bottom: 8px;">Vehicle Overview</h4>
-          <p style="font-size: 0.88rem; color: var(--text-light); line-height: 1.6;">${v.description}</p>
-        </div>
-
-        <div style="margin-top: 20px;">
-          <h4 style="font-family: var(--font-display); font-size: 1.05rem; color: #fff; margin-bottom: 10px;">Key Features</h4>
-          <div class="detail-features-grid">
-            ${(v.features || []).map((f) => `<span class="feature-chip" style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} ${f}</span>`).join('')}
+            <h2 class="detail-title">${v.year} ${v.brand} ${v.model}</h2>
+            <div class="detail-variant">${v.variant || 'Standard Edition'}</div>
           </div>
+          <div class="detail-price-box">
+            <div class="detail-price-main">${formatPrice(v.price)}</div>
+            <div class="detail-emi-sub">EMI from <strong>${emi}</strong></div>
+          </div>
+        </div>
+
+        <!-- 1-Tap Quick Action Buttons (Call Showroom & WhatsApp) -->
+        <div class="detail-direct-action-bar">
+          <a href="${telUrl}" class="btn-detail-contact btn-detail-call">
+            ${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} <span>Call Showroom</span>
+          </a>
+          <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn-detail-contact btn-detail-wa">
+            ${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald cz-icon-fill') : '')} <span>WhatsApp Showroom</span>
+          </a>
         </div>
       </div>
 
-      <!-- Specifications & Showroom Contact Column -->
-      <div class="detail-info-col">
-        <div class="detail-title-box">
-          <span class="badge-pill badge-score">Certified Pre-Owned</span>
-          <h2 class="detail-title">${v.year} ${v.brand} ${v.model}</h2>
-          <div class="detail-variant">${v.variant || 'Standard Edition'}</div>
-          <div class="detail-price-main">${formatPrice(v.price)}</div>
-          <div class="detail-emi-sub">Estimated EMI from <strong>${emi}</strong></div>
-        </div>
+      <!-- Main Body Grid -->
+      <div class="detail-body-grid">
+        <!-- Left: Gallery & Specs -->
+        <div class="detail-gallery-col">
+          <div class="detail-main-img-box">
+            <img id="detail-active-img" src="${photos[0]}" alt="${v.brand} ${v.model}" />
+            <span class="detail-score-tag">${photos.length} Photos</span>
+          </div>
 
-        <!-- Specs Table -->
-        <div class="detail-specs-table">
-          <div class="spec-row"><span class="spec-lbl" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.speed('cz-icon-sm cz-icon-gold') : '')} KM Driven</span><span class="spec-val">${formatKM(v.kmDriven)}</span></div>
-          <div class="spec-row"><span class="spec-lbl" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.fuel('cz-icon-sm') : '')} Fuel Type</span><span class="spec-val">${v.fuel}</span></div>
-          <div class="spec-row"><span class="spec-lbl" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} Transmission</span><span class="spec-val">${v.transmission}</span></div>
-          <div class="spec-row"><span class="spec-lbl" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.user('cz-icon-sm') : '')} Owners</span><span class="spec-val">${v.owners} Owner</span></div>
-          <div class="spec-row"><span class="spec-lbl" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.palette('cz-icon-sm') : '')} Color</span><span class="spec-val">${v.color || 'Metallic'}</span></div>
-          <div class="spec-row"><span class="spec-lbl" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.document('cz-icon-sm') : '')} RTO Registration</span><span class="spec-val">${v.regNumber || 'Verified'}</span></div>
-          <div class="spec-row"><span class="spec-lbl" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} Engine / Power</span><span class="spec-val">${v.engineCC || '1500 cc'}</span></div>
-          <div class="spec-row"><span class="spec-lbl" style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} Location</span><span class="spec-val">${showroomInfo.city}</span></div>
-        </div>
+          <div class="detail-thumbnails-row">
+            ${photos.map((img, i) => `
+              <div class="detail-thumb-item ${i === 0 ? 'active' : ''}" data-thumb-src="${img}">
+                <img src="${img}" alt="" />
+              </div>
+            `).join('')}
+          </div>
 
-        <!-- Verified Showroom Contact Box -->
-        <div class="detail-showroom-contact-card">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-            <div>
-              <div style="font-size: 0.76rem; color: var(--gold-glow); font-weight: 800; text-transform: uppercase;">Certified Showroom Partner</div>
-              <div style="font-size: 1.15rem; font-weight: 800; color: #fff;">${showroomInfo.name}</div>
-              <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} ${showroomInfo.address || showroomInfo.city}, ${showroomInfo.city}</div>
+          <!-- Specs Table -->
+          <div class="detail-specs-table">
+            <h4 style="font-family: var(--font-display); font-size: 0.95rem; color: #163459; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
+              ${(window.CZIcons ? CZIcons.car('cz-icon-sm cz-icon-gold') : '')} Vehicle Specifications
+            </h4>
+            <div class="spec-grid-compact">
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.speed('cz-icon-sm cz-icon-gold') : '')} KM Driven</span><span class="spec-val">${formatKM(v.kmDriven)}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.fuel('cz-icon-sm') : '')} Fuel</span><span class="spec-val">${v.fuel}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} Trans.</span><span class="spec-val">${v.transmission}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.user('cz-icon-sm') : '')} Owner</span><span class="spec-val">${v.owners} Owner</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.palette('cz-icon-sm') : '')} Color</span><span class="spec-val">${v.color || 'Metallic'}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.document('cz-icon-sm') : '')} Reg RTO</span><span class="spec-val">${v.regNumber || 'Verified'}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} Engine</span><span class="spec-val">${v.engineCC || '1500 cc'}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} Location</span><span class="spec-val">${showroomInfo.city}</span></div>
             </div>
-            <div style="text-align: right;">
+          </div>
+        </div>
+
+        <!-- Right: Showroom & Trust & Enquiry -->
+        <div class="detail-info-col">
+          <!-- Verified Showroom Partner Card -->
+          <div class="detail-showroom-contact-card">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+              <div>
+                <div style="font-size: 0.68rem; color: #E2253E; font-weight: 800; text-transform: uppercase;">Certified Showroom Partner</div>
+                <div style="font-size: 1.05rem; font-weight: 800; color: #163459;">${showroomInfo.name}</div>
+                <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">${showroomInfo.address || showroomInfo.city}, ${showroomInfo.city}</div>
+              </div>
               <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${showroomInfo.rating || 4.8}</span>
             </div>
           </div>
 
-          <!-- Direct 1-Click Call & WhatsApp -->
-          <div class="detail-showroom-btns-row">
-            <a href="${telUrl}" class="btn-showroom-direct btn-direct-call">
-              <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} Call Showroom (${showroomInfo.phone})</span>
-            </a>
-            <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn-showroom-direct btn-direct-wa">
-              <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald cz-icon-fill') : '')} WhatsApp Showroom</span>
-            </a>
+          <!-- Trust Guarantees (2x2 Compact Grid) -->
+          <div class="detail-guarantees-bar">
+            <div class="guarantee-pill">${(window.CZIcons ? CZIcons.shieldCheck('cz-icon-sm cz-icon-gold') : '')} 200+ Point Inspection</div>
+            <div class="guarantee-pill">${(window.CZIcons ? CZIcons.document('cz-icon-sm cz-icon-gold') : '')} Clean RC & Transfer</div>
+            <div class="guarantee-pill">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm cz-icon-gold') : '')} 1-Year Warranty</div>
+            <div class="guarantee-pill">${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} 7-Day Money Back</div>
           </div>
-        </div>
 
-        <!-- Instant Lead / Test Drive Enquiry Form -->
-        <div class="detail-enquiry-form-card">
-          <h4 style="font-family: var(--font-display); font-size: 1.1rem; color: #fff; margin-bottom: 6px;">Send Lead to Showroom</h4>
-          <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 14px;">The showroom owner will receive your details in their partner console immediately.</p>
+          <!-- Overview & Features -->
+          <div style="margin-top: 14px;">
+            <h4 style="font-family: var(--font-display); font-size: 0.95rem; color: #163459; margin-bottom: 6px;">Vehicle Overview</h4>
+            <p style="font-size: 0.82rem; color: #265075; line-height: 1.5;">${v.description}</p>
+          </div>
 
-          <form id="public-enquiry-form">
-            <div class="form-group" style="margin-bottom: 10px;">
-              <label class="form-label">Your Full Name *</label>
-              <input type="text" id="enq-buyer-name" class="form-input" placeholder="e.g. Rahul Sharma" required />
+          <div style="margin-top: 12px;">
+            <h4 style="font-family: var(--font-display); font-size: 0.92rem; color: #163459; margin-bottom: 6px;">Key Features</h4>
+            <div class="detail-features-grid">
+              ${(v.features || []).map((f) => `<span class="feature-chip">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} ${f}</span>`).join('')}
             </div>
+          </div>
 
-            <div class="form-group" style="margin-bottom: 10px;">
-              <label class="form-label">Mobile Phone Number *</label>
-              <input type="tel" id="enq-buyer-phone" class="form-input" placeholder="e.g. 98765 43210" required />
-            </div>
-
-            <div class="form-group" style="margin-bottom: 14px;">
-              <label class="form-label">Message / Preferred Date</label>
-              <input type="text" id="enq-buyer-msg" class="form-input" placeholder="e.g. Interested in test drive this Saturday" />
-            </div>
-
-            <button type="submit" class="btn-portal-primary" id="btn-submit-public-enq" style="width: 100%; padding: 12px;">
-              <span>Send Enquiry to Showroom</span>
-              <span>→</span>
-            </button>
-          </form>
+          <!-- Lead Enquiry Form -->
+          <div class="detail-enquiry-form-card" style="margin-top: 14px;">
+            <h4 style="font-family: var(--font-display); font-size: 0.98rem; color: #163459; margin-bottom: 4px;">Book Test Drive / Enquiry</h4>
+            <form id="public-enquiry-form">
+              <div class="form-group" style="margin-bottom: 8px;">
+                <input type="text" id="enq-buyer-name" class="form-input" placeholder="Your Name *" required style="padding: 8px 12px; font-size: 0.8rem;" />
+              </div>
+              <div class="form-group" style="margin-bottom: 8px;">
+                <input type="tel" id="enq-buyer-phone" class="form-input" placeholder="Mobile Phone Number *" required style="padding: 8px 12px; font-size: 0.8rem;" />
+              </div>
+              <button type="submit" class="btn-portal-primary" id="btn-submit-public-enq" style="width: 100%; padding: 10px; font-size: 0.82rem;">
+                <span>Send Enquiry to Dealer</span> →
+              </button>
+            </form>
+          </div>
         </div>
       </div>
     </div>
@@ -652,169 +683,9 @@ async function openVehicleDetailModal(carId) {
 // -------------------------------------------------------------
 // COMPARE DRAWER & SIDE-BY-SIDE MATRIX MODAL
 // -------------------------------------------------------------
-function toggleCompare(carId) {
-  if (state.compareList.includes(carId)) {
-    state.compareList = state.compareList.filter((id) => id !== carId);
-  } else {
-    if (state.compareList.length >= 3) {
-      alert('You can compare a maximum of 3 vehicles side-by-side.');
-      return;
-    }
-    state.compareList.push(carId);
-  }
-  localStorage.setItem('carzoo_buyer_compare', JSON.stringify(state.compareList));
-  updateCompareDrawer();
-  renderCarsGrid();
-}
-
-function updateCompareDrawer() {
-  const drawer = document.getElementById('compare-drawer');
-  const countBadge = document.getElementById('compare-count-badge');
-  const drawerList = document.getElementById('drawer-cars-list');
-  const drawerCount = document.getElementById('drawer-count');
-  const mobComp = document.getElementById('mob-compare-badge');
-
-  if (countBadge) countBadge.textContent = state.compareList.length;
-  if (drawerCount) drawerCount.textContent = `Comparing ${state.compareList.length} of 3`;
-  if (mobComp) {
-    mobComp.textContent = state.compareList.length;
-    mobComp.style.display = state.compareList.length > 0 ? 'inline-block' : 'none';
-  }
-
-  if (state.compareList.length > 0) {
-    drawer?.classList.add('open');
-  } else {
-    drawer?.classList.remove('open');
-  }
-
-  if (drawerList) {
-    const cars = state.compareList
-      .map((id) => state.vehicles.find((v) => v.id === id))
-      .filter(Boolean);
-
-    drawerList.innerHTML = cars.map((c) => `
-      <div class="drawer-car-item">
-        <img class="drawer-car-thumb" src="${c.images?.[0]}" alt="${c.brand} ${c.model}" />
-        <span class="drawer-car-name">${c.year} ${c.brand} ${c.model}</span>
-        <button class="drawer-remove-btn" data-remove-compare="${c.id}" title="Remove"><svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-      </div>
-    `).join('');
-
-    drawerList.querySelectorAll('[data-remove-compare]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        toggleCompare(btn.getAttribute('data-remove-compare'));
-      });
-    });
-  }
-}
-
-function openCompareModal() {
-  const modal = document.getElementById('compare-modal');
-  const table = document.getElementById('compare-matrix-table');
-  if (!modal || !table) return;
-
-  const cars = state.compareList
-    .map((id) => state.vehicles.find((v) => v.id === id))
-    .filter(Boolean);
-
-  if (cars.length === 0) {
-    modal.classList.remove('open');
-    alert('No vehicles currently selected for comparison. Click "+ Compare" on any car card.');
-    return;
-  }
-
-  const availableToAdd = state.vehicles.filter((v) => !state.compareList.includes(v.id));
-
-  let html = `
-    <thead>
-      <tr>
-        <th style="width: 220px; text-align: left; vertical-align: bottom; padding: 18px 16px;">
-          <div style="font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; color: var(--gold-glow); font-weight: 800; margin-bottom: 6px;">Side-by-Side Matrix</div>
-          <div style="font-family: var(--font-display); font-size: 1.25rem; font-weight: 800; color: #fff;">Features & Specs</div>
-          <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 4px;">Comparing ${cars.length} of 3 models</div>
-        </th>
-        ${cars.map((c) => `
-          <th class="compare-col-header">
-            <button class="compare-col-remove" data-remove-compare="${c.id}" title="Remove this car from comparison"><svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-            <div class="compare-car-img-wrap">
-              <img src="${c.images?.[0] || 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80'}" alt="${c.brand} ${c.model}" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80';" />
-            </div>
-            <div style="font-size: 1.05rem; font-weight: 800; color: #fff;">${c.year} ${c.brand} ${c.model}</div>
-            <div style="font-size: 0.78rem; color: var(--text-muted); margin: 2px 0 6px;">${c.variant || ''}</div>
-            <div style="font-size: 1.2rem; font-weight: 900; color: var(--gold-glow); margin: 4px 0 10px;">${formatPrice(c.price)}</div>
-            <button class="btn-card-primary btn-view-car" data-car-id="${c.id}" style="width: 100%; padding: 8px 12px; font-size: 0.8rem;">View Full Details →</button>
-          </th>
-        `).join('')}
-        ${cars.length < 3 ? `
-          <th style="min-width: 220px; vertical-align: middle; background: rgba(255,255,255,0.02); border: 2px dashed var(--border-subtle); border-radius: var(--radius-lg); padding: 24px 16px;">
-            <div style="font-size: 2rem; color: var(--gold-glow); margin-bottom: 6px;">+</div>
-            <div style="font-size: 0.92rem; font-weight: 700; color: #fff; margin-bottom: 4px;">Add to Comparison</div>
-            <div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 12px;">Slot ${cars.length + 1} of 3</div>
-            <select id="compare-add-select" class="form-input" style="width: 100%; font-size: 0.82rem; padding: 10px 12px; background: var(--bg-surface); cursor: pointer;">
-              <option value="">-- Choose Vehicle --</option>
-              ${availableToAdd.map((v) => `
-                <option value="${v.id}">${v.year} ${v.brand} ${v.model} (${formatPrice(v.price)})</option>
-              `).join('')}
-            </select>
-          </th>
-        ` : ''}
-      </tr>
-    </thead>
-    <tbody>
-      <tr class="compare-cat-row"><td colspan="${cars.length + (cars.length < 3 ? 2 : 1)}">Pricing & Financing</td></tr>
-      <tr><td>Monthly EMI</td>${cars.map((c) => `<td><strong>${calculateEMI(c.price)}</strong></td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-
-      <tr class="compare-cat-row"><td colspan="${cars.length + (cars.length < 3 ? 2 : 1)}">Engine & Performance</td></tr>
-      <tr><td>Fuel Type</td>${cars.map((c) => `<td><span class="spec-badge">${c.fuel}</span></td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-      <tr><td>Transmission</td>${cars.map((c) => `<td>${c.transmission}</td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-      <tr><td>Engine / Power</td>${cars.map((c) => `<td>${c.engineCC || '1500 cc'}</td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-
-      <tr class="compare-cat-row"><td colspan="${cars.length + (cars.length < 3 ? 2 : 1)}">Condition & Inspection</td></tr>
-      <tr><td>Odometer (KM)</td>${cars.map((c) => `<td><strong>${formatKM(c.kmDriven)}</strong></td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-      <tr><td>Registration Year</td>${cars.map((c) => `<td>${c.year}</td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-      <tr><td>Ownership Count</td>${cars.map((c) => `<td>${c.owners} Owner</td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-      <tr><td>Inspection Score</td>${cars.map((c) => `<td><span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${c.inspectionScore || 98}/100 Certified</span></td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-
-      <tr class="compare-cat-row"><td colspan="${cars.length + (cars.length < 3 ? 2 : 1)}">Showroom & Assurance</td></tr>
-      <tr><td>Certified Showroom</td>${cars.map((c) => `<td><strong>${c.showroomName || 'Certified Dealer'}</strong></td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-      <tr><td>Metro Hub</td>${cars.map((c) => `<td><span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} ${c.showroomCity || 'India'}</span></td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-      <tr><td>Direct Contact</td>${cars.map((c) => `<td><a href="tel:${c.showroomPhone || '+919845012345'}" style="color: var(--gold-glow); font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} Call Showroom</a></td>`).join('')}${cars.length < 3 ? '<td>—</td>' : ''}</tr>
-    </tbody>
-  `;
-
-  table.innerHTML = html;
-  modal.classList.add('open');
-
-  // Wire View Details buttons
-  table.querySelectorAll('.btn-view-car').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      modal.classList.remove('open');
-      openVehicleDetailModal(btn.getAttribute('data-car-id'));
-    });
-  });
-
-  // Wire Column Remove buttons
-  table.querySelectorAll('.compare-col-remove').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const carId = btn.getAttribute('data-remove-compare');
-      toggleCompare(carId);
-      openCompareModal();
-    });
-  });
-
-  // Wire Add Car Select Dropdown
-  const addSelect = document.getElementById('compare-add-select');
-  if (addSelect) {
-    addSelect.addEventListener('change', (e) => {
-      const selectedId = e.target.value;
-      if (selectedId) {
-        toggleCompare(selectedId);
-        openCompareModal();
-      }
-    });
-  }
-}
+function toggleCompare(carId) {}
+function updateCompareDrawer() {}
+function openCompareModal() {}
 
 // -------------------------------------------------------------
 // WISHLIST
@@ -845,6 +716,59 @@ function updateWishlistUI() {
 // GLOBAL EVENTS
 // -------------------------------------------------------------
 function attachGlobalEvents() {
+  // Real-time Search Synchronization (Desktop Hero Search & Mobile Search Bar)
+  const mobSearchInput = document.getElementById('mob-search-input');
+  const mobSearchClear = document.getElementById('btn-clear-mob-search');
+  const heroSearchInput = document.getElementById('hero-search-input');
+
+  function handleLiveSearch(queryText) {
+    state.filters.query = queryText.trim();
+    if (mobSearchClear) {
+      mobSearchClear.style.display = queryText.length > 0 ? 'flex' : 'none';
+    }
+    renderCarsGrid();
+  }
+
+  mobSearchInput?.addEventListener('input', (e) => {
+    if (heroSearchInput) heroSearchInput.value = e.target.value;
+    handleLiveSearch(e.target.value);
+  });
+
+  mobSearchClear?.addEventListener('click', () => {
+    if (mobSearchInput) mobSearchInput.value = '';
+    if (heroSearchInput) heroSearchInput.value = '';
+    handleLiveSearch('');
+    mobSearchInput?.focus();
+  });
+
+  heroSearchInput?.addEventListener('input', (e) => {
+    if (mobSearchInput) mobSearchInput.value = e.target.value;
+    handleLiveSearch(e.target.value);
+  });
+
+  // Grid / List View Toggle (Flipkart/Amazon UI)
+  const btnToggleGrid = document.getElementById('btn-toggle-grid');
+  const btnToggleList = document.getElementById('btn-toggle-list');
+  const carsGridContainer = document.getElementById('cars-grid');
+
+  btnToggleGrid?.addEventListener('click', () => {
+    btnToggleGrid.classList.add('active');
+    btnToggleList?.classList.remove('active');
+    carsGridContainer?.classList.remove('list-view');
+    localStorage.setItem('carzoo_view_mode', 'grid');
+  });
+
+  btnToggleList?.addEventListener('click', () => {
+    btnToggleList.classList.add('active');
+    btnToggleGrid?.classList.remove('active');
+    carsGridContainer?.classList.add('list-view');
+    localStorage.setItem('carzoo_view_mode', 'list');
+  });
+
+  if (localStorage.getItem('carzoo_view_mode') === 'list') {
+    btnToggleList?.click();
+  }
+
   // Hero Search Form
   document.getElementById('hero-search-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -953,10 +877,14 @@ function attachGlobalEvents() {
   document.getElementById('mob-nav-search')?.addEventListener('click', () => {
     document.querySelectorAll('.mobile-nav-item').forEach((el) => el.classList.remove('active'));
     document.getElementById('mob-nav-search')?.classList.add('active');
-    const input = document.getElementById('hero-search-input');
-    if (input) {
-      input.focus();
-      input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const mobInp = document.getElementById('mob-search-input');
+    const heroInp = document.getElementById('hero-search-input');
+    if (mobInp && window.innerWidth <= 768) {
+      mobInp.focus();
+      mobInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (heroInp) {
+      heroInp.focus();
+      heroInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   });
 
@@ -982,17 +910,28 @@ function attachGlobalEvents() {
   });
 }
 
-function renderApp() {
+function renderMarketplaceApp() {
   renderCarsGrid();
   renderShowrooms();
   updateWishlistUI();
   updateCompareDrawer();
 }
 
+function initBuyerApp() {
+  attachGlobalEvents();
+  loadMarketplaceData();
+}
+
+window.renderMarketplaceApp = renderMarketplaceApp;
+window.loadMarketplaceData = loadMarketplaceData;
+window.initBuyerApp = initBuyerApp;
+
 // -------------------------------------------------------------
 // APP INITIALIZATION
 // -------------------------------------------------------------
 window.addEventListener('DOMContentLoaded', () => {
-  attachGlobalEvents();
-  loadMarketplaceData();
+  if (document.getElementById('cars-grid')) {
+    initBuyerApp();
+  }
 });
+})();

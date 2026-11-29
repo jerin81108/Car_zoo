@@ -1,13 +1,13 @@
 {
-  "name": "CarZoo — Certified Pre-Owned Cars",
+  "name": "CarZoo — Certified Pre-Owned Cars & Dealer Hub",
   "short_name": "CarZoo",
   "description": "Certified second-hand cars direct from verified showroom owners with 200+ point inspection.",
-  "start_url": "/",
+  "start_url": "/index.html",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#050811",
-  "theme_color": "#050811",
+  "background_color": "#111827",
+  "theme_color": "#111827",
   "categories": ["shopping", "lifestyle", "business"],
   "icons": [
     {

@@ -3,381 +3,827 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
-  <title>CarZoo — Certified Second-Hand Cars Marketplace</title>
-  <meta name="description" content="Certified second-hand car marketplace connecting verified showroom owners with car buyers. 200+ point inspection, direct phone call & WhatsApp, and zero fake showrooms." />
-  
-  <!-- Mobile PWA Standalone Support -->
+  <title>CarZoo — Unified Certified Cars Platform</title>
+  <meta name="description" content="Certified second-hand car marketplace & showroom partner network. Browse inspected cars as a buyer, or manage inventory as a verified dealer." />
+
+  <!-- Mobile & PWA Standalone Support -->
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="CarZoo" />
-  <meta name="theme-color" content="#050811" />
-  <link rel="manifest" href="/manifest_buyer.json" />
-  <link rel="apple-touch-icon" href="/static/img/icon_buyer_192.png" />
-
-  <!-- Favicon & Stylesheet -->
+  <meta name="theme-color" content="#163459" />
+  <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="static/favicon.svg" />
   <link rel="stylesheet" href="static/css/style.css" />
+
+  <style>
+    /* View Switcher Visibility */
+    .app-view {
+      width: 100%;
+    }
+
+    /* Welcome / Front Page Specific Styling */
+    .front-landing-wrap {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      width: 100%;
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 24px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+      box-sizing: border-box;
+    }
+
+    .front-header-card {
+      text-align: center;
+      width: 100%;
+      margin-bottom: 24px;
+    }
+
+    .front-logo-box {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 20px;
+      background: #FFFFFF;
+      border-radius: 16px;
+      box-shadow: 0 4px 20px rgba(22, 52, 89, 0.08);
+      border: 1px solid #E2E8F0;
+      margin-bottom: 14px;
+    }
+
+    .front-brand-logo {
+      height: 52px;
+      max-width: 220px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .front-badge-network {
+      display: inline-block;
+      padding: 4px 12px;
+      background: #FFF1F2;
+      border: 1px solid #FECDD3;
+      color: #E2253E;
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      border-radius: var(--radius-full, 9999px);
+      margin-bottom: 8px;
+    }
+
+    .front-main-title {
+      font-family: var(--font-display, inherit);
+      font-size: 1.6rem;
+      font-weight: 900;
+      color: #163459;
+      margin: 0 0 6px 0;
+      line-height: 1.2;
+    }
+
+    .front-main-sub {
+      font-size: 0.86rem;
+      color: #265075;
+      margin: 0 auto;
+      max-width: 380px;
+      line-height: 1.45;
+    }
+
+    .front-roles-container {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      margin-bottom: 24px;
+      box-sizing: border-box;
+    }
+
+    .role-select-card {
+      display: block;
+      width: 100%;
+      background: #FFFFFF;
+      border: 2px solid #E2E8F0;
+      border-radius: 16px;
+      padding: 18px 16px;
+      text-decoration: none;
+      color: inherit;
+      box-shadow: 0 4px 16px rgba(22, 52, 89, 0.06);
+      transition: all 0.2s ease;
+      box-sizing: border-box;
+      position: relative;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .role-select-card:hover,
+    .role-select-card:focus {
+      outline: none;
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(22, 52, 89, 0.12);
+    }
+
+    .role-select-card.role-buyer:hover,
+    .role-select-card.role-buyer:focus {
+      border-color: #E2253E;
+    }
+
+    .role-select-card.role-seller:hover,
+    .role-select-card.role-seller:focus {
+      border-color: #163459;
+    }
+
+    .role-card-top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .role-icon-circle {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .role-buyer .role-icon-circle {
+      background: #FFF1F2;
+      color: #E2253E;
+      border: 1px solid #FECDD3;
+    }
+
+    .role-seller .role-icon-circle {
+      background: #EFF6FF;
+      color: #163459;
+      border: 1px solid #BFDBFE;
+    }
+
+    .role-info-title {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .role-pill-badge {
+      display: inline-block;
+      font-size: 0.64rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-bottom: 3px;
+    }
+
+    .role-buyer .role-pill-badge {
+      background: #FFF1F2;
+      color: #E2253E;
+    }
+
+    .role-seller .role-pill-badge {
+      background: #EFF6FF;
+      color: #1D4ED8;
+    }
+
+    .role-heading {
+      font-family: var(--font-display, inherit);
+      font-size: 1.18rem;
+      font-weight: 900;
+      color: #163459;
+      margin: 0;
+      line-height: 1.2;
+    }
+
+    .role-desc {
+      font-size: 0.78rem;
+      color: #265075;
+      line-height: 1.45;
+      margin: 0 0 12px 0;
+    }
+
+    .role-features {
+      list-style: none;
+      padding: 0;
+      margin: 0 0 14px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .role-features li {
+      font-size: 0.74rem;
+      color: #475569;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .role-features li svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    .role-buyer .role-features li svg {
+      stroke: #10B981;
+    }
+
+    .role-seller .role-features li svg {
+      stroke: #2563EB;
+    }
+
+    .btn-role-action {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 11px 16px;
+      border-radius: 10px;
+      font-size: 0.86rem;
+      font-weight: 800;
+      box-sizing: border-box;
+      transition: all 0.2s ease;
+    }
+
+    .role-buyer .btn-role-action {
+      background: linear-gradient(135deg, #E2253E 0%, #8E223A 100%);
+      color: #FFFFFF !important;
+      box-shadow: 0 4px 12px rgba(226, 37, 62, 0.25);
+    }
+
+    .role-buyer:hover .btn-role-action {
+      background: #8E223A;
+      box-shadow: 0 6px 16px rgba(226, 37, 62, 0.35);
+    }
+
+    .role-seller .btn-role-action {
+      background: linear-gradient(135deg, #163459 0%, #265075 100%);
+      color: #FFFFFF !important;
+      box-shadow: 0 4px 12px rgba(22, 52, 89, 0.25);
+    }
+
+    .role-seller:hover .btn-role-action {
+      background: #163459;
+      box-shadow: 0 6px 16px rgba(22, 52, 89, 0.35);
+    }
+
+    .front-footer-note {
+      text-align: center;
+      width: 100%;
+      border-top: 1px solid #E2E8F0;
+      padding-top: 16px;
+    }
+
+    .front-switch-tip {
+      font-size: 0.76rem;
+      color: #64748B;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .front-trust-tags {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .trust-tag-pill {
+      font-size: 0.68rem;
+      color: #163459;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-weight: 700;
+    }
+  </style>
 </head>
-<body class="has-bottom-dock">
+<body class="front-landing-page">
 
   <!-- =======================================================
-       STICKY LUXURY HEADER
+       VIEW 1: FRONT ROLE SELECTION (WELCOME / LANDING SCREEN)
        ======================================================= -->
-  <header class="site-header">
-    <div class="container header-inner">
-      <!-- Logo -->
-      <a href="/" class="brand-link" title="CarZoo — Certified Pre-Owned Cars">
-        <img src="static/img/carzoo_logo.png" alt="CarZoo" class="brand-logo-img" />
-        <span class="brand-badge">Certified</span>
-      </a>
-
-      <!-- Actions -->
-      <div class="header-actions">
-        <!-- Mobile App / QR Modal Button -->
-        <button id="btn-header-mobile-app" class="btn-action-pill" onclick="openMobileConnectModal()" title="Use on Mobile Phone (PWA & QR Code)">
-          <svg class="cz-icon cz-icon-sm cz-icon-gold" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-          <span>Mobile App</span>
-        </button>
-
-        <!-- Wishlist Button -->
-        <button id="btn-header-wishlist" class="btn-action-pill" title="View Saved Cars">
-          <svg class="cz-icon cz-icon-rose cz-icon-fill" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
-          <span>Wishlist</span>
-          <span id="wishlist-count-badge" class="counter-badge">0</span>
-        </button>
+  <div id="view-welcome" class="app-view">
+    <div class="front-landing-wrap">
+      
+      <!-- Top Header: Logo First -->
+      <div class="front-header-card">
+        <div class="front-logo-box">
+          <img src="static/img/carzoo_logo.png" alt="CarZoo — Certified Pre-Owned Cars" class="front-brand-logo" />
+        </div>
+        <div>
+          <span class="front-badge-network">Certified Automotive Network</span>
+        </div>
+        <h1 class="front-main-title">Select Your Experience</h1>
+        <p class="front-main-sub">
+          Choose your role to get started with verified pre-owned cars or showroom management.
+        </p>
       </div>
-    </div>
-  </header>
 
-  <!-- =======================================================
-       PUBLIC BUYER MARKETPLACE APP
-       ======================================================= -->
-  <main id="marketplace-view">
-    <!-- Hero Showcase Section -->
-    <section class="hero-section">
-      <div class="container">
-        <div class="hero-content">
-          <div class="hero-tag">Certified Second-Hand Car Network</div>
-          <h1 class="hero-title">
-            Great Cars. <span>Second Stories.</span>
-          </h1>
-          <p class="hero-subtitle">
-            Browse verified pre-owned vehicles uploaded directly by certified automotive showroom owners. Direct dealer calls, instant WhatsApp, and zero unverified listings.
+      <!-- Role Selection (Buyer vs Seller / Dealer) In Down -->
+      <div class="front-roles-container">
+        
+        <!-- Option 1: Car Buyer -->
+        <a href="/buyer" data-switch-view="buyer" class="role-select-card role-buyer" id="choose-role-buyer" title="Continue as Car Buyer">
+          <div class="role-card-top">
+            <div class="role-icon-circle">
+              <svg class="cz-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9L2 12v4c0 .6.4 1 1 1h2"/>
+                <circle cx="7" cy="17" r="2"/>
+                <path d="M9 17h6"/>
+                <circle cx="17" cy="17" r="2"/>
+              </svg>
+            </div>
+            <div class="role-info-title">
+              <span class="role-pill-badge">Browse & Buy</span>
+              <h2 class="role-heading">I am a Buyer</h2>
+            </div>
+          </div>
+
+          <p class="role-desc">
+            Browse verified pre-owned vehicles from certified showrooms with direct phone calls & WhatsApp.
           </p>
 
-          <!-- Trust Badges -->
-          <div class="hero-trust-bar">
-            <div class="trust-item"><svg class="cz-icon cz-icon-gold" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg> 200+ Point Inspection</div>
-            <div class="trust-item"><svg class="cz-icon cz-icon-emerald" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> 100% Verified Showrooms</div>
-            <div class="trust-item"><svg class="cz-icon cz-icon-gold cz-icon-fill" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> 1-Year Pan-India Warranty</div>
-            <div class="trust-item"><svg class="cz-icon cz-icon-blue" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg> 7-Day Money Back Guarantee</div>
-          </div>
+          <ul class="role-features">
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>200+ Point Certified Mechanical Inspection</span>
+            </li>
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Direct Showroom Phone Calls & Instant WhatsApp</span>
+            </li>
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>1-Year Warranty & Clean RTO Ownership Transfer</span>
+            </li>
+          </ul>
 
-          <!-- Multi-Criteria Search Widget -->
-          <div class="hero-search-widget">
-            <form id="hero-search-form" class="search-form-grid">
-              <!-- Keyword -->
-              <div class="form-control-wrap">
-                <span class="search-input-icon"><svg class="cz-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-                <input type="text" id="hero-search-input" class="search-input" placeholder="Search Creta, Thar, BMW 3 Series, Fortuner…" />
-              </div>
-
-              <!-- Brand -->
-              <div class="form-control-wrap">
-                <select id="hero-brand-select" class="search-select">
-                  <option value="All">All Brands</option>
-                  <option value="Hyundai">Hyundai</option>
-                  <option value="Mahindra">Mahindra</option>
-                  <option value="BMW">BMW</option>
-                  <option value="Toyota">Toyota</option>
-                  <option value="Mercedes-Benz">Mercedes-Benz</option>
-                  <option value="Audi">Audi</option>
-                  <option value="Tata">Tata</option>
-                  <option value="Honda">Honda</option>
-                  <option value="Volkswagen">Volkswagen</option>
-                  <option value="Kia">Kia</option>
-                  <option value="Maruti Suzuki">Maruti Suzuki</option>
-                </select>
-              </div>
-
-              <!-- Body Type -->
-              <div class="form-control-wrap">
-                <select id="hero-category-select" class="search-select">
-                  <option value="All">All Body Styles</option>
-                  <option value="suv">SUV & 4x4</option>
-                  <option value="sedan">Luxury Sedan</option>
-                  <option value="hatchback">Hatchback</option>
-                  <option value="ev">Electric / EV</option>
-                </select>
-              </div>
-
-              <!-- Verified Showroom -->
-              <div class="form-control-wrap">
-                <select id="hero-showroom-select" class="search-select">
-                  <option value="All">All Certified Showrooms</option>
-                  <!-- Populated dynamically -->
-                </select>
-              </div>
-
-              <!-- Budget -->
-              <div class="form-control-wrap">
-                <select id="hero-budget-select" class="search-select">
-                  <option value="All">Any Budget</option>
-                  <option value="under-10l">Under ₹10 Lakh</option>
-                  <option value="10l-25l">₹10L – ₹25 Lakh</option>
-                  <option value="25l-50l">₹25L – ₹50 Lakh</option>
-                  <option value="above-50l">Above ₹50 Lakh</option>
-                </select>
-              </div>
-
-              <!-- Submit -->
-              <button type="submit" class="btn-hero-search">
-                <span>Find Cars</span>
-                <span>→</span>
-              </button>
-            </form>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Quick Filter Chips Row -->
-    <section class="quick-chips-section">
-      <div class="container">
-        <div class="chips-row">
-          <button class="chip-btn active" data-filter="all">All Cars</button>
-          <button class="chip-btn" data-filter="under-10l">Under ₹10L</button>
-          <button class="chip-btn" data-filter="10l-25l">₹10L – ₹25L</button>
-          <button class="chip-btn" data-filter="luxury">Luxury (₹25L+)</button>
-          <button class="chip-btn" data-filter="suv">SUV & 4x4</button>
-          <button class="chip-btn" data-filter="automatic">Automatic</button>
-          <button class="chip-btn" data-filter="petrol">Petrol</button>
-          <button class="chip-btn" data-filter="diesel">Diesel</button>
-          <button class="chip-btn" data-filter="electric">Electric (EV)</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- Main Inventory Section -->
-    <section id="inventory" class="inventory-section">
-      <div class="container">
-        <!-- Section Header -->
-        <div class="inventory-header">
-          <div>
-            <h2 id="results-count-num" class="results-count">Certified Cars Available</h2>
-          </div>
-
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <label style="font-size: 0.8rem; color: var(--text-muted);">Sort By:</label>
-            <select id="inventory-sort-select" class="sort-select">
-              <option value="featured">Featured First</option>
-              <option value="price-low">Price: Low to High</option>
-              <option value="price-high">Price: High to Low</option>
-              <option value="km-low">KM: Lowest First</option>
-              <option value="year-new">Model Year: Newest</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Cars Grid -->
-        <div id="cars-grid" class="cars-grid">
-          <!-- Rendered dynamically via buyer.js -->
-        </div>
-      </div>
-    </section>
-
-    <!-- Verified Showrooms Spotlight -->
-    <section id="showrooms" class="showrooms-section">
-      <div class="container">
-        <div class="section-title-wrap">
-          <h2 class="section-heading">Certified Showroom Partners</h2>
-          <p class="section-subheading">
-            Contact pre-audited second-hand dealerships directly across Bengaluru, Mumbai, Delhi NCR, Chennai & Hyderabad.
-          </p>
-        </div>
-
-        <div id="showrooms-grid" class="showrooms-grid">
-          <!-- Rendered dynamically via buyer.js -->
-        </div>
-      </div>
-    </section>
-
-    <!-- Trust Pillars -->
-    <section id="why-us" class="trust-banner-section">
-      <div class="container">
-        <div class="section-title-wrap">
-          <h2 class="section-heading">Why Choose CarZoo</h2>
-          <p class="section-subheading">The trustworthy mediator between verified showrooms and buyers.</p>
-        </div>
-
-        <div class="trust-banner-grid">
-          <div class="trust-card">
-            <div class="trust-card-icon"><svg class="cz-icon cz-icon-xl cz-icon-gold" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
-            <h3 class="trust-card-title">200-Point Inspection</h3>
-            <p class="trust-card-desc">Every vehicle undergoes rigorous mechanical, electrical, chassis, and electronic diagnostic testing.</p>
-          </div>
-
-          <div class="trust-card">
-            <div class="trust-card-icon"><svg class="cz-icon cz-icon-xl cz-icon-gold" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
-            <h3 class="trust-card-title">Clean RC & Title</h3>
-            <p class="trust-card-desc">100% verified ownership records, zero hypothecation complications, and guaranteed RTO transfer.</p>
-          </div>
-
-          <div class="trust-card">
-            <div class="trust-card-icon"><svg class="cz-icon cz-icon-xl cz-icon-gold" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></div>
-            <h3 class="trust-card-title">1-Year Warranty</h3>
-            <p class="trust-card-desc">Complimentary comprehensive engine and transmission warranty with pan-India roadside assistance.</p>
-          </div>
-
-          <div class="trust-card">
-            <div class="trust-card-icon"><svg class="cz-icon cz-icon-xl cz-icon-gold" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></div>
-            <h3 class="trust-card-title">7-Day Return Policy</h3>
-            <p class="trust-card-desc">Complete peace of mind. If any vehicle does not match the certified inspection report, get a full refund.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Floating Comparison Drawer -->
-    <aside id="compare-drawer" class="compare-drawer" aria-label="Comparison Tray">
-      <div class="drawer-inner">
-        <div style="display: flex; align-items: center; gap: 16px;">
-          <span id="drawer-count" style="font-weight: 800; font-size: 0.88rem; color: var(--gold-glow);">Comparing 0 of 3</span>
-          <div id="drawer-cars-list" class="drawer-cars-list"></div>
-        </div>
-
-        <div style="display: flex; gap: 10px;">
-          <button id="btn-clear-compare" class="btn-action-pill" style="font-size: 0.76rem;">Clear</button>
-          <button id="btn-open-compare-modal" class="btn-open-compare">
-            <span>Compare Side-by-Side</span>
+          <div class="btn-role-action">
+            <span>Continue as Buyer</span>
             <span>→</span>
+          </div>
+        </a>
+
+        <!-- Option 2: Showroom Seller / Dealer -->
+        <a href="/dealer" data-switch-view="dealer" class="role-select-card role-seller" id="choose-role-dealer" title="Continue as Showroom Seller / Dealer">
+          <div class="role-card-top">
+            <div class="role-icon-circle">
+              <svg class="cz-icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="2" width="16" height="20" rx="2" ry="2"/>
+                <line x1="9" y1="22" x2="9" y2="22.01"/>
+                <line x1="15" y1="22" x2="15" y2="22.01"/>
+                <line x1="9" y1="18" x2="9" y2="18.01"/>
+                <line x1="15" y1="18" x2="15" y2="18.01"/>
+                <line x1="9" y1="14" x2="9" y2="14.01"/>
+                <line x1="15" y1="14" x2="15" y2="14.01"/>
+                <line x1="9" y1="10" x2="9" y2="10.01"/>
+                <line x1="15" y1="10" x2="15" y2="10.01"/>
+                <line x1="9" y1="6" x2="9" y2="6.01"/>
+                <line x1="15" y1="6" x2="15" y2="6.01"/>
+              </svg>
+            </div>
+            <div class="role-info-title">
+              <span class="role-pill-badge">Showroom Console</span>
+              <h2 class="role-heading">I am a Seller / Dealer</h2>
+            </div>
+          </div>
+
+          <p class="role-desc">
+            Showroom partner portal to manage inventory, publish pre-owned vehicles, and respond to buyer leads.
+          </p>
+
+          <ul class="role-features">
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Showroom Inventory Management & Listing</span>
+            </li>
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Real-time Buyer Enquiries & Lead Tracking</span>
+            </li>
+            <li>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>Verified Dealership Profile & Analytics</span>
+            </li>
+          </ul>
+
+          <div class="btn-role-action">
+            <span>Login as Seller / Dealer</span>
+            <span>→</span>
+          </div>
+        </a>
+
+      </div>
+
+      <!-- Bottom Tip -->
+      <div class="front-footer-note">
+        <div class="front-switch-tip">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"/>
+            <line x1="12" y1="16" x2="12" y2="12"/>
+            <line x1="12" y1="8" x2="12.01" y2="8"/>
+          </svg>
+          <span>You can switch between Buyer and Seller anytime inside the app.</span>
+        </div>
+
+        <div class="front-trust-tags">
+          <span class="trust-tag-pill">200+ Point Inspection</span>
+          <span class="trust-tag-pill">Verified Showrooms</span>
+          <span class="trust-tag-pill">Zero Brokerage</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+
+  <!-- =======================================================
+       VIEW 2: BUYER MARKETPLACE APP
+       ======================================================= -->
+  <div id="view-buyer" class="app-view" style="display: none;">
+    <!-- Sticky Luxury Header -->
+    <header class="site-header">
+      <div class="container header-inner">
+        <!-- Logo -->
+        <a href="/" data-switch-view="welcome" class="brand-link" title="CarZoo — Choose Role / Home">
+          <img src="static/img/carzoo_logo.png" alt="CarZoo" class="brand-logo-img" />
+          <span class="brand-badge">Certified</span>
+        </a>
+
+        <!-- Actions -->
+        <div class="header-actions">
+          <!-- Switch to Seller/Dealer -->
+          <a href="/dealer" data-switch-view="dealer" class="btn-switch-role" title="Switch to Showroom Seller / Dealer Console">
+            <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"/><line x1="9" y1="22" x2="9" y2="22.01"/><line x1="15" y1="22" x2="15" y2="22.01"/></svg>
+            <span>Seller Login</span>
+          </a>
+
+          <!-- Wishlist Button -->
+          <button id="btn-header-wishlist" class="btn-action-pill" title="View Saved Cars">
+            <svg class="cz-icon cz-icon-rose cz-icon-fill" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+            <span>Wishlist</span>
+            <span id="wishlist-count-badge" class="counter-badge">0</span>
           </button>
         </div>
       </div>
-    </aside>
 
-    <!-- Vehicle Details Modal -->
-    <div id="vehicle-detail-modal" class="modal-overlay" role="dialog" aria-modal="true">
-      <div class="modal-dialog">
-        <button class="modal-close-btn" title="Close"><svg class="cz-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-        <div id="detail-modal-dynamic-content"></div>
-      </div>
-    </div>
-
-    <!-- Side-by-Side Compare Matrix Modal -->
-    <div id="compare-modal" class="modal-overlay" role="dialog" aria-modal="true">
-      <div class="modal-dialog compare-modal-dialog">
-        <button class="modal-close-btn" title="Close"><svg class="cz-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-        <div style="margin-bottom: 20px;">
-          <h2 style="font-family: var(--font-display); font-size: 1.8rem; color: #fff;">Side-by-Side Vehicle Comparison</h2>
-          <p style="color: var(--text-muted); font-size: 0.85rem;">Compare pricing, EMI, powertrain, condition, and verified showroom details.</p>
-        </div>
-
-        <div class="compare-matrix-scroll-wrap">
-          <table id="compare-matrix-table" class="compare-matrix-table"></table>
-        </div>
-      </div>
-    </div>
-  </main>
-
-  <!-- =======================================================
-       MOBILE APP BOTTOM DOCK (Native Feel on Phones)
-       ======================================================= -->
-  <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
-    <button class="mobile-nav-item active" id="mob-nav-cars">
-      <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9L2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg></span>
-      <span class="mobile-nav-label">Explore</span>
-    </button>
-    <button class="mobile-nav-item" id="mob-nav-search">
-      <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-      <span class="mobile-nav-label">Filters</span>
-    </button>
-    <button class="mobile-nav-item" id="mob-nav-compare">
-      <div class="mobile-icon-wrap">
-        <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg></span>
-        <span id="mob-compare-badge" class="counter-badge" style="display: none;">0</span>
-      </div>
-      <span class="mobile-nav-label">Compare</span>
-    </button>
-    <button class="mobile-nav-item" id="mob-nav-wishlist">
-      <div class="mobile-icon-wrap">
-        <span class="mobile-nav-icon"><svg class="cz-icon cz-icon-rose cz-icon-fill" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span>
-        <span id="mob-wishlist-badge" class="counter-badge" style="display: none;">0</span>
-      </div>
-      <span class="mobile-nav-label">Wishlist</span>
-    </button>
-  </nav>
-
-  <!-- =======================================================
-       LUXURY FOOTER
-       ======================================================= -->
-  <footer class="site-footer">
-    <div class="container">
-      <div class="footer-grid">
-        <!-- Brand Col -->
-        <div>
-          <div class="brand-link" style="margin-bottom: 14px;">
-            <img src="static/img/carzoo_logo.png" alt="CarZoo" class="brand-logo-img" style="height: 38px;" />
-            <span class="brand-badge">Certified</span>
-          </div>
-          <p style="font-size: 0.84rem; color: var(--text-muted); line-height: 1.6; max-width: 320px;">
-            India's certified second-hand car showroom mediator platform. Connecting verified dealers with car buyers through direct calls, WhatsApp, and inspected inventories.
-          </p>
-        </div>
-
-        <!-- Quick Links -->
-        <div>
-          <h4 class="footer-col-title">Marketplace</h4>
-          <ul class="footer-links-list">
-            <li><a href="#inventory" class="footer-link">Explore Cars</a></li>
-            <li><a href="#showrooms" class="footer-link">Showroom Directory</a></li>
-            <li><a href="#why-us" class="footer-link">200-Point Inspection</a></li>
-            <li><a href="#why-us" class="footer-link">Certified Warranty</a></li>
-          </ul>
-        </div>
-
-        <!-- Major Hubs -->
-        <div>
-          <h4 class="footer-col-title">Showroom Hubs</h4>
-          <ul class="footer-links-list">
-            <li><span class="footer-link">Bengaluru — Indiranagar</span></li>
-            <li><span class="footer-link">Mumbai — Vile Parle West</span></li>
-            <li><span class="footer-link">New Delhi — Mayapuri</span></li>
-            <li><span class="footer-link">Chennai — OMR</span></li>
-            <li><span class="footer-link">Hyderabad — Jubilee Hills</span></li>
-          </ul>
-        </div>
-
-        <!-- Customer Assurance -->
-        <div>
-          <h4 class="footer-col-title">Customer Assurance</h4>
-          <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 12px;">
-            Every pre-owned car on CarZoo is certified with a 200-point inspection, clean title guarantee, and 1-year pan-India warranty.
-          </p>
-          <div style="font-size: 0.82rem; color: var(--gold-glow); font-weight: 700; display: flex; align-items: center; gap: 6px;">
-            <svg class="cz-icon cz-icon-emerald" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg> 7-Day Money Back Guarantee
+      <!-- Mobile Search Bar -->
+      <div class="mobile-search-strip">
+        <div class="container">
+          <div class="mobile-search-pill">
+            <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" id="mob-search-input" class="mob-search-input" placeholder="Search Creta, Thar, BMW, Fortuner…" autocomplete="off" />
+            <button id="btn-clear-mob-search" class="mob-search-clear" style="display: none;" title="Clear search">✕</button>
           </div>
         </div>
       </div>
+    </header>
 
-      <div class="footer-bottom">
-        <div>© 2026 CarZoo Technologies Pvt Ltd. All rights reserved.</div>
-        <div style="display: flex; gap: 20px;">
-          <span>Privacy Policy</span>
-          <span>Terms of Service</span>
-          <span>Inspection Guarantee</span>
+    <!-- Public Buyer Marketplace Content -->
+    <main id="marketplace-view">
+      <!-- Quick Filter Chips Row -->
+      <section class="quick-chips-section">
+        <div class="container">
+          <div class="chips-row">
+            <button class="chip-btn active" data-filter="all">All Cars</button>
+            <button class="chip-btn" data-filter="suv">SUVs & 4x4</button>
+            <button class="chip-btn" data-filter="sedan">Luxury Sedans</button>
+            <button class="chip-btn" data-filter="electric">Electric (EV)</button>
+            <button class="chip-btn" data-filter="luxury">Luxury (₹25L+)</button>
+            <button class="chip-btn" data-filter="under-10l">Under ₹10L</button>
+            <button class="chip-btn" data-filter="10l-25l">₹10L – ₹25L</button>
+            <button class="chip-btn" data-filter="automatic">Automatic</button>
+            <button class="chip-btn" data-filter="petrol">Petrol</button>
+            <button class="chip-btn" data-filter="diesel">Diesel</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Main Inventory Section -->
+      <section id="inventory" class="inventory-section">
+        <div class="container">
+          <div class="inventory-header">
+            <div>
+              <h2 id="results-count-num" class="results-count">Certified Cars Available</h2>
+            </div>
+
+            <div class="inventory-controls">
+              <div class="sort-wrap">
+                <label class="sort-label">Sort:</label>
+                <select id="inventory-sort-select" class="sort-select">
+                  <option value="featured">Featured First</option>
+                  <option value="price-low">Price: Low to High</option>
+                  <option value="price-high">Price: High to Low</option>
+                  <option value="km-low">KM: Lowest First</option>
+                  <option value="year-new">Model Year: Newest</option>
+                </select>
+              </div>
+
+              <!-- 2-Column Grid vs List View Switcher -->
+              <div class="view-mode-toggle" title="Switch View Mode">
+                <button id="btn-toggle-grid" class="view-btn active" title="2-Column Grid View">
+                  <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+                </button>
+                <button id="btn-toggle-list" class="view-btn" title="Single-Column List View">
+                  <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cars Grid (2-Column on Mobile) -->
+          <div id="cars-grid" class="cars-grid"></div>
+        </div>
+      </section>
+
+      <!-- Verified Showrooms Section -->
+      <section id="showrooms" class="showrooms-section">
+        <div class="container">
+          <div class="section-title-wrap">
+            <h2 class="section-heading">Certified Showroom Partners</h2>
+            <p class="section-subheading">
+              Contact pre-audited dealerships directly across Bengaluru, Mumbai, Delhi NCR, Chennai & Hyderabad.
+            </p>
+          </div>
+          <div id="showrooms-grid" class="showrooms-grid"></div>
+        </div>
+      </section>
+
+      <!-- Trust Pillars -->
+      <section id="why-us" class="trust-banner-section">
+        <div class="container">
+          <div class="section-title-wrap">
+            <h2 class="section-heading">Why Choose CarZoo</h2>
+            <p class="section-subheading">The trustworthy mediator between verified showrooms and buyers.</p>
+          </div>
+
+          <div class="trust-banner-grid">
+            <div class="trust-card">
+              <div class="trust-card-icon"><svg class="cz-icon cz-icon-xl cz-icon-gold" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
+              <h3 class="trust-card-title">200-Point Inspection</h3>
+              <p class="trust-card-desc">Every vehicle undergoes rigorous mechanical, electrical, chassis, and electronic diagnostic testing.</p>
+            </div>
+            <div class="trust-card">
+              <div class="trust-card-icon"><svg class="cz-icon cz-icon-xl cz-icon-gold" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
+              <h3 class="trust-card-title">Clean RC & Title</h3>
+              <p class="trust-card-desc">100% verified ownership records, zero hypothecation complications, and guaranteed RTO transfer.</p>
+            </div>
+            <div class="trust-card">
+              <div class="trust-card-icon"><svg class="cz-icon cz-icon-xl cz-icon-gold" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></div>
+              <h3 class="trust-card-title">1-Year Warranty</h3>
+              <p class="trust-card-desc">Complimentary comprehensive engine and transmission warranty with pan-India roadside assistance.</p>
+            </div>
+            <div class="trust-card">
+              <div class="trust-card-icon"><svg class="cz-icon cz-icon-xl cz-icon-gold" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></div>
+              <h3 class="trust-card-title">7-Day Return Policy</h3>
+              <p class="trust-card-desc">Complete peace of mind. If any vehicle does not match the certified inspection report, get a full refund.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Vehicle Details Modal -->
+      <div id="vehicle-detail-modal" class="modal-overlay" role="dialog" aria-modal="true">
+        <div class="modal-dialog">
+          <button class="modal-close-btn" title="Close"><svg class="cz-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          <div id="detail-modal-dynamic-content"></div>
         </div>
       </div>
-    </div>
-  </footer>
+    </main>
 
-  <!-- Scripts -->
+    <!-- Mobile Bottom Navigation Dock -->
+    <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+      <button class="mobile-nav-item active" id="mob-nav-cars">
+        <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9L2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg></span>
+        <span class="mobile-nav-label">Explore</span>
+      </button>
+      <button class="mobile-nav-item" id="mob-nav-search">
+        <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+        <span class="mobile-nav-label">Search</span>
+      </button>
+      <button class="mobile-nav-item" id="mob-nav-wishlist">
+        <div class="mobile-icon-wrap">
+          <span class="mobile-nav-icon"><svg class="cz-icon cz-icon-rose cz-icon-fill" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span>
+          <span id="mob-wishlist-badge" class="counter-badge" style="display: none;">0</span>
+        </div>
+        <span class="mobile-nav-label">Wishlist</span>
+      </button>
+      <a href="/" data-switch-view="welcome" class="mobile-nav-item" id="mob-nav-role" title="Change Role (Buyer or Seller)">
+        <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg></span>
+        <span class="mobile-nav-label">Role</span>
+      </a>
+    </nav>
+  </div>
+
+
+  <!-- =======================================================
+       VIEW 3: SHOWROOM SELLER / DEALER APP
+       ======================================================= -->
+  <div id="view-dealer" class="app-view" style="display: none;">
+    <!-- Showroom Partner App Header -->
+    <header class="site-header">
+      <div class="container header-inner">
+        <!-- Brand Logo -->
+        <a href="/" data-switch-view="welcome" class="brand-link" title="CarZoo — Choose Role / Home">
+          <img src="static/img/carzoo_logo.png" alt="CarZoo" class="brand-logo-img" />
+          <span class="brand-badge" style="background: #EFF6FF; border: 1px solid #BFDBFE; color: #1D4ED8; font-weight: 800;">
+            Dealer Console
+          </span>
+        </a>
+
+        <!-- Actions -->
+        <div class="header-actions">
+          <!-- Switch to Buyer App Button -->
+          <a href="/buyer" data-switch-view="buyer" class="btn-action-pill btn-switch-role" title="Switch to Car Buyer Marketplace">
+            <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9L2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>
+            <span>Buyer App</span>
+          </a>
+
+          <!-- Change Role / Welcome Page -->
+          <a href="/" data-switch-view="welcome" class="btn-action-pill btn-switch-role" title="Change Role (Buyer / Seller)">
+            <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+            <span>Role</span>
+          </a>
+
+          <span class="badge-pill badge-score desktop-only-action" style="font-size: 0.78rem;">
+            <svg class="cz-icon cz-icon-gold" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            Verified Partner
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Showroom Container -->
+    <main class="showroom-app-main">
+      <div class="container">
+        <div id="showroom-portal-root">
+          <div style="text-align: center; padding: 60px 20px; color: #111827;">
+            <div style="margin-bottom: 14px;">
+              <svg class="cz-icon cz-icon-xl cz-icon-spin cz-icon-gold" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+            </div>
+            <h3>Loading Showroom Partner Console...</h3>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Onboarding Modal -->
+    <div id="onboarding-modal" class="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal-dialog" style="max-width: 600px; padding: 30px;">
+        <button class="modal-close-btn" title="Close"><svg class="cz-icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+
+        <div style="margin-bottom: 18px;">
+          <span class="badge-pill badge-score">Dealer Onboarding</span>
+          <h3 style="font-family: var(--font-display); font-size: 1.5rem; color: #111827; margin-top: 6px;">Apply for Showroom Verification</h3>
+          <p style="font-size: 0.82rem; color: var(--text-muted);">
+            Our compliance audit team will verify your physical dealership credentials within 24 hours and issue your official Showroom ID & password.
+          </p>
+        </div>
+
+        <form id="onboarding-form" class="portal-form">
+          <div class="form-group">
+            <label class="form-label">Showroom Business Name *</label>
+            <input type="text" id="req-name" class="form-input" placeholder="e.g. Royal Pre-Owned Cars" required />
+          </div>
+
+          <div class="form-grid-3" style="margin-bottom: 0;">
+            <div class="form-group">
+              <label class="form-label">City *</label>
+              <input type="text" id="req-city" class="form-input" placeholder="e.g. Bengaluru" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Owner Name *</label>
+              <input type="text" id="req-owner" class="form-input" placeholder="e.g. Rajesh Kumar" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Phone Number *</label>
+              <input type="tel" id="req-phone" class="form-input" placeholder="e.g. 98450 12345" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Email Address *</label>
+            <input type="email" id="req-email" class="form-input" placeholder="contact@royalpreowned.in" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Physical Showroom Address *</label>
+            <input type="text" id="req-address" class="form-input" placeholder="e.g. 45 Outer Ring Road, Bellandur" required />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Trade License / GST Number (Optional)</label>
+            <input type="text" id="req-gst" class="form-input" placeholder="e.g. 29AAAAA0000A1Z5" />
+          </div>
+
+          <button type="submit" class="btn-portal-primary" style="margin-top: 10px;">
+            <span>Submit for Verification</span>
+            <span>→</span>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div id="portal-toast" class="portal-toast"></div>
+  </div>
+
+
+  <!-- =======================================================
+       SCRIPTS & UNIFIED ROUTER
+       ======================================================= -->
   <script src="static/js/icons.js"></script>
-  <script src="static/js/qr.js"></script>
-  <script src="static/js/pwa.js"></script>
   <script src="static/js/mockData.js"></script>
+  <script src="static/js/compress.js"></script>
   <script src="static/js/buyer.js"></script>
+  <script src="static/js/showroom.js"></script>
+
+  <script>
+    // -------------------------------------------------------------
+    // CARZOO UNIFIED SINGLE-APP ROUTER
+    // Seamless instant switching between Welcome, Buyer, and Dealer views
+    // -------------------------------------------------------------
+    function switchView(role, updateHistory = true) {
+      const vWelcome = document.getElementById('view-welcome');
+      const vBuyer = document.getElementById('view-buyer');
+      const vDealer = document.getElementById('view-dealer');
+
+      // 1. Hide all views
+      if (vWelcome) vWelcome.style.display = 'none';
+      if (vBuyer) vBuyer.style.display = 'none';
+      if (vDealer) vDealer.style.display = 'none';
+
+      // 2. Activate requested view
+      if (role === 'buyer') {
+        if (vBuyer) vBuyer.style.display = 'block';
+        document.body.className = 'has-bottom-dock buyer-page';
+        try { localStorage.setItem('carzoo_preferred_role', 'buyer'); } catch(e) {}
+
+        if (updateHistory && window.location.pathname !== '/buyer') {
+          try { history.pushState({ role: 'buyer' }, '', '/buyer'); } catch(e) {}
+        }
+        if (window.initBuyerApp) window.initBuyerApp();
+        else if (window.renderMarketplaceApp) window.renderMarketplaceApp();
+        window.scrollTo(0, 0);
+      } else if (role === 'dealer') {
+        if (vDealer) vDealer.style.display = 'block';
+        document.body.className = 'dealer-page';
+        try { localStorage.setItem('carzoo_preferred_role', 'dealer'); } catch(e) {}
+
+        if (updateHistory && window.location.pathname !== '/dealer') {
+          try { history.pushState({ role: 'dealer' }, '', '/dealer'); } catch(e) {}
+        }
+        if (window.initShowroomApp) window.initShowroomApp();
+        else if (window.renderShowroomApp) window.renderShowroomApp();
+        window.scrollTo(0, 0);
+      } else {
+        // 'welcome'
+        if (vWelcome) vWelcome.style.display = 'flex';
+        document.body.className = 'front-landing-page';
+        if (updateHistory && window.location.pathname !== '/' && window.location.protocol !== 'file:') {
+          try { history.pushState({ role: 'welcome' }, '', '/'); } catch(e) {}
+        }
+        window.scrollTo(0, 0);
+      }
+    }
+    window.switchView = switchView;
+
+    function handleRoute() {
+      const path = (window.location.pathname || '').toLowerCase();
+      const hash = (window.location.hash || '').toLowerCase();
+
+      if (path === '/buyer' || path.endsWith('/buyer.html') || path === '/people' || hash === '#buyer') {
+        switchView('buyer', false);
+      } else if (path === '/dealer' || path.endsWith('/dealer.html') || path === '/showroom' || path === '/portal' || hash === '#dealer') {
+        switchView('dealer', false);
+      } else {
+        switchView('welcome', false);
+      }
+    }
+
+    window.addEventListener('popstate', handleRoute);
+    window.addEventListener('DOMContentLoaded', handleRoute);
+
+    // Intercept click on any link with data-switch-view
+    document.addEventListener('click', (e) => {
+      const target = e.target.closest('[data-switch-view]');
+      if (target) {
+        e.preventDefault();
+        const targetView = target.getAttribute('data-switch-view');
+        switchView(targetView);
+      }
+    });
+  </script>
 </body>
 </html>
-

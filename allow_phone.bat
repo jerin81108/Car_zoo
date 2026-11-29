@@ -13,8 +13,8 @@ echo Finding your PC's IP address on your Wi-Fi network:
 for /f "tokens=4" %%a in ('route print ^| find " 0.0.0.0"') do (
     echo Open these URLs on your mobile phone browser (connected to same Wi-Fi):
     echo.
-    echo   [1] Public Buyer App:    http://%%a:5000/
-    echo   [2] Showroom Dealer App: http://%%a:5000/showroom
+    echo   [1] Public Buyer App:    http://%%a:5000/people
+    echo   [2] Showroom Dealer App: http://%%a:5000/dealer
     echo.
     goto :done
 )

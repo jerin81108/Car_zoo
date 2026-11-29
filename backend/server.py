@@ -5,7 +5,7 @@ import sqlite3
 import uuid
 import hashlib
 from datetime import datetime
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, redirect
 from flask_cors import CORS
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -543,20 +543,26 @@ def get_local_network_ip():
         except Exception:
             return '127.0.0.1'
 
-@app.route('/')
+@app.route('/people')
 @app.route('/buyer')
 def serve_buyer_app():
-    return send_from_directory(ROOT_DIR, 'buyer.html')
+    return send_from_directory(ROOT_DIR, 'index.html')
 
+@app.route('/dealer')
 @app.route('/showroom')
 @app.route('/portal')
-def serve_showroom_app():
-    return send_from_directory(ROOT_DIR, 'showroom.html')
+def serve_dealer_app():
+    return send_from_directory(ROOT_DIR, 'index.html')
 
+@app.route('/')
+@app.route('/index.html')
 @app.route('/mobile')
+def serve_root():
+    return send_from_directory(ROOT_DIR, 'index.html')
+
 @app.route('/connect')
 def serve_mobile_hub():
-    return send_from_directory(ROOT_DIR, 'mobile.html')
+    return send_from_directory(ROOT_DIR, 'index.html')
 
 @app.route('/sw.js')
 def serve_service_worker():
@@ -565,23 +571,32 @@ def serve_service_worker():
     response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     return response
 
+@app.route('/manifest.json')
+def serve_manifest():
+    return send_from_directory(ROOT_DIR, 'manifest.json', mimetype='application/manifest+json')
+
 @app.route('/manifest_buyer.json')
 def serve_manifest_buyer():
-    return send_from_directory(ROOT_DIR, 'manifest_buyer.json', mimetype='application/manifest+json')
+    return send_from_directory(ROOT_DIR, 'manifest.json', mimetype='application/manifest+json')
 
 @app.route('/manifest_showroom.json')
 def serve_manifest_showroom():
-    return send_from_directory(ROOT_DIR, 'manifest_showroom.json', mimetype='application/manifest+json')
+    return send_from_directory(ROOT_DIR, 'manifest.json', mimetype='application/manifest+json')
+
+@app.route('/download/apk')
+@app.route('/CarZoo.apk')
+def download_unified_apk():
+    return send_from_directory(ROOT_DIR, 'CarZoo.apk', as_attachment=True, download_name='CarZoo.apk', mimetype='application/vnd.android.package-archive')
 
 @app.route('/download/buyer-apk')
 @app.route('/CarZoo_Buyer.apk')
 def download_buyer_apk():
-    return send_from_directory(ROOT_DIR, 'CarZoo_Buyer.apk', as_attachment=True, download_name='CarZoo_Buyer.apk', mimetype='application/vnd.android.package-archive')
+    return send_from_directory(ROOT_DIR, 'CarZoo.apk', as_attachment=True, download_name='CarZoo.apk', mimetype='application/vnd.android.package-archive')
 
 @app.route('/download/showroom-apk')
 @app.route('/CarZoo_Showroom.apk')
 def download_showroom_apk():
-    return send_from_directory(ROOT_DIR, 'CarZoo_Showroom.apk', as_attachment=True, download_name='CarZoo_Showroom.apk', mimetype='application/vnd.android.package-archive')
+    return send_from_directory(ROOT_DIR, 'CarZoo.apk', as_attachment=True, download_name='CarZoo.apk', mimetype='application/vnd.android.package-archive')
 
 @app.route('/api/server-info')
 def api_server_info():

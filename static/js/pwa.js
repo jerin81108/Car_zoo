@@ -97,8 +97,8 @@
     const wifiIp = window.CARZOO_SERVER_IP || '10.50.15.135';
     const targetHost = isLocalhost ? wifiIp : host;
     
-    const buyerUrl = `${window.location.protocol}//${targetHost}:${port}/`;
-    const showroomUrl = `${window.location.protocol}//${targetHost}:${port}/showroom`;
+    const buyerUrl = `${window.location.protocol}//${targetHost}:${port}/people`;
+    const showroomUrl = `${window.location.protocol}//${targetHost}:${port}/dealer`;
 
     const modal = document.createElement('div');
     modal.id = 'cz-mobile-connect-modal';
@@ -108,13 +108,13 @@
         <button class="modal-close-btn" onclick="document.getElementById('cz-mobile-connect-modal')?.remove()"><svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
 
         <div style="text-align: center; margin-bottom: 20px;">
-          <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(245, 158, 11, 0.12); border: 1px solid var(--border-accent); padding: 5px 14px; border-radius: var(--radius-full); margin-bottom: 10px;">
+          <div style="display: inline-flex; align-items: center; gap: 8px; background: #FFF1F2; border: 1px solid #FECDD3; padding: 5px 14px; border-radius: var(--radius-full); margin-bottom: 10px;">
             <svg class="cz-icon cz-icon-sm cz-icon-gold" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-            <span style="font-size: 0.76rem; font-weight: 800; color: var(--gold-glow); text-transform: uppercase; letter-spacing: 0.5px;">Mobile Phone Apps (PWA)</span>
+            <span style="font-size: 0.76rem; font-weight: 800; color: #E2253E; text-transform: uppercase; letter-spacing: 0.5px;">Mobile Phone Apps (PWA & APK)</span>
           </div>
-          <h2 style="font-family: var(--font-display); font-size: 1.55rem; color: #fff; margin-bottom: 6px;">Use CarZoo on Your Phone</h2>
-          <p style="font-size: 0.84rem; color: var(--text-light); max-width: 480px; margin: 0 auto; line-height: 1.5;">
-            Scan either QR code with your mobile camera or open the Wi-Fi link. Tap <strong>"Add to Home Screen"</strong> in your phone browser to install both as fullscreen mobile apps!
+          <h2 style="font-family: var(--font-display); font-size: 1.55rem; color: #163459; margin-bottom: 6px;">Use CarZoo on Your Phone</h2>
+          <p style="font-size: 0.84rem; color: #265075; max-width: 480px; margin: 0 auto; line-height: 1.5;">
+            Choose your role to open on phone: Buyer or Dealer Console. Scan either QR code or open via Wi-Fi link.
           </p>
         </div>
 
@@ -122,11 +122,11 @@
         <div class="mobile-apps-grid">
           <!-- App 1: Buyer Marketplace -->
           <div class="mobile-app-card">
-            <div class="mobile-app-card-badge" style="background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.35); color: var(--gold-glow);">
-              App 1 • Buyers
+            <div class="mobile-app-card-badge" style="background: #FFF1F2; border: 1px solid #FECDD3; color: #E2253E;">
+              👤 Car Buyers
             </div>
-            <h3 style="font-family: var(--font-display); font-size: 1.15rem; color: #fff; margin: 8px 0 4px;">CarZoo Buyer App</h3>
-            <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 14px;">Browse inspected cars, wishlist, compare specs, & call verified dealers.</p>
+            <h3 style="font-family: var(--font-display); font-size: 1.15rem; color: #163459; margin: 8px 0 4px;">CarZoo Buyer App</h3>
+            <p style="font-size: 0.78rem; color: #265075; margin-bottom: 14px;">Browse inspected cars, wishlist, & call verified dealers directly.</p>
             
             <div id="qr-buyer-container" class="qr-canvas-wrap"></div>
             
@@ -135,7 +135,7 @@
               <button class="btn-copy-url" data-url="${buyerUrl}">Copy</button>
             </div>
 
-            <a href="${buyerUrl}" target="_blank" class="btn-open-direct" style="margin-top: 10px;">
+            <a href="${buyerUrl}" target="_blank" class="btn-open-direct" style="margin-top: 10px; background: linear-gradient(135deg, #E2253E, #8E223A); color: #fff;">
               <span>Open Buyer App</span>
               <span>↗</span>
             </a>
@@ -143,11 +143,11 @@
 
           <!-- App 2: Showroom Partner Console -->
           <div class="mobile-app-card">
-            <div class="mobile-app-card-badge" style="background: rgba(37, 99, 235, 0.15); border: 1px solid rgba(37, 99, 235, 0.35); color: var(--blue-light);">
-              App 2 • Showroom Owners
+            <div class="mobile-app-card-badge" style="background: #EFF6FF; border: 1px solid #BFDBFE; color: #163459;">
+              🏢 Showroom Dealers
             </div>
-            <h3 style="font-family: var(--font-display); font-size: 1.15rem; color: #fff; margin: 8px 0 4px;">CarZoo Partner Console</h3>
-            <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 14px;">Upload stock via phone camera, auto-compress photos, manage leads.</p>
+            <h3 style="font-family: var(--font-display); font-size: 1.15rem; color: #163459; margin: 8px 0 4px;">Dealer Console Login</h3>
+            <p style="font-size: 0.78rem; color: #265075; margin-bottom: 14px;">Upload stock via phone camera, auto-compress photos, manage leads.</p>
             
             <div id="qr-showroom-container" class="qr-canvas-wrap"></div>
             
@@ -156,8 +156,8 @@
               <button class="btn-copy-url" data-url="${showroomUrl}">Copy</button>
             </div>
 
-            <a href="${showroomUrl}" target="_blank" class="btn-open-direct" style="margin-top: 10px;">
-              <span>Open Showroom App</span>
+            <a href="${showroomUrl}" target="_blank" class="btn-open-direct" style="margin-top: 10px; background: linear-gradient(135deg, #163459, #265075); color: #fff;">
+              <span>Open Dealer Console</span>
               <span>↗</span>
             </a>
           </div>
@@ -165,14 +165,14 @@
 
         <!-- How to Install on Mobile Steps Banner -->
         <div class="pwa-install-steps">
-          <strong style="color: #fff; display: flex; align-items: center; gap: 6px; margin-bottom: 8px;">
+          <strong style="color: #163459; display: flex; align-items: center; gap: 6px; margin-bottom: 8px;">
             <svg class="cz-icon cz-icon-sm cz-icon-gold" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
             How to use as a Fullscreen App on your phone:
           </strong>
           <div class="steps-columns">
             <div class="step-col">
-              <span class="step-os">Android (Chrome / Edge / Samsung)</span>
-              <p>1. Open link on phone browser<br/>2. Tap top-right <strong>⋮ (Menu)</strong><br/>3. Tap <strong>"Install app"</strong> or <strong>"Add to Home Screen"</strong></p>
+              <span class="step-os">Android (Native APK & PWA)</span>
+              <p>Download our <a href="/CarZoo.apk" download style="color: #E2253E; font-weight: 700;">CarZoo.apk</a> directly or open link & tap <strong>"Add to Home Screen"</strong>.</p>
             </div>
             <div class="step-col">
               <span class="step-os">Apple iPhone (Safari)</span>
