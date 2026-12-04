@@ -85,7 +85,7 @@
       const vvHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
       if (vvHeight > baseViewportHeight) baseViewportHeight = vvHeight;
       const heightShrunk = (baseViewportHeight - vvHeight) > 120;
-      const keyboardActive = heightShrunk || isTextInputFocused;
+      const keyboardActive = window.visualViewport ? heightShrunk : isTextInputFocused;
       document.body.classList.toggle('keyboard-open', keyboardActive);
     };
 
