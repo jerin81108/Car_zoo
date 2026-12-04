@@ -1034,12 +1034,44 @@ def manage_showroom_vehicle(veh_id):
     data = request.get_json() or {}
     updates = []
     params = []
-    if 'status' in data:
-        updates.append("status = ?")
-        params.append(data['status'])
-    if 'price' in data:
+
+    str_fields = {
+        'brand': 'brand',
+        'model': 'model',
+        'variant': 'variant',
+        'fuel': 'fuel',
+        'transmission': 'transmission',
+        'color': 'color',
+        'reg_number': 'reg_number',
+        'engine_cc': 'engine_cc',
+        'description': 'description',
+        'status': 'status'
+    }
+    for key, col in str_fields.items():
+        if key in data and data[key] is not None:
+            updates.append(f"{col} = ?")
+            params.append(str(data[key]).strip())
+
+    if 'year' in data and data['year'] is not None:
+        updates.append("year = ?")
+        params.append(int(data['year']))
+    if 'price' in data and data['price'] is not None:
         updates.append("price = ?")
         params.append(float(data['price']))
+    if 'km_driven' in data and data['km_driven'] is not None:
+        updates.append("km_driven = ?")
+        params.append(int(data['km_driven']))
+    if 'owners' in data and data['owners'] is not None:
+        updates.append("owners = ?")
+        params.append(int(data['owners']))
+    if 'features' in data and data['features'] is not None:
+        raw_feats = data['features']
+        feats_list = [f.strip() for f in raw_feats.split(',') if f.strip()] if isinstance(raw_feats, str) else list(raw_feats)
+        updates.append("features_json = ?")
+        params.append(json.dumps(feats_list))
+    if 'images' in data and data['images'] is not None:
+        updates.append("images_json = ?")
+        params.append(json.dumps(list(data['images'])))
 
     if updates:
         params.append(veh_id)

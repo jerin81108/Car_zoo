@@ -27,6 +27,7 @@ const showroomState = {
   inventory: [],
   enquiries: [],
   activeTab: 'inventory', // 'inventory' | 'add-car' | 'enquiries'
+  editingVehicleId: null,
   uploadedPhotos: [],
   isOffline: false
 };
@@ -436,6 +437,7 @@ function renderDashboard() {
       const tab = item.getAttribute('data-tab');
       item.classList.toggle('active', tab === showroomState.activeTab);
       item.onclick = () => {
+        if (tab === 'add-car') showroomState.editingVehicleId = null;
         showroomState.activeTab = tab;
         renderDashboard();
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -446,7 +448,9 @@ function renderDashboard() {
   // Wire Tab Buttons
   root.querySelectorAll('.portal-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      showroomState.activeTab = btn.getAttribute('data-tab');
+      const nextTab = btn.getAttribute('data-tab');
+      if (nextTab === 'add-car') showroomState.editingVehicleId = null;
+      showroomState.activeTab = nextTab;
       renderDashboard();
     });
   });
@@ -533,6 +537,9 @@ function renderTabInventory(container) {
                 <div class="portal-price-tag">${formatPrice(v.price)}</div>
 
                 <div class="portal-car-actions">
+                  <button class="btn-portal-item-action btn-edit-car" data-car-id="${v.id}" title="Edit Car Details">
+                    ${(window.CZIcons ? CZIcons.edit('cz-icon-sm') : '')} <span>Edit Details</span>
+                  </button>
                   <button class="btn-portal-item-action btn-status-toggle ${isSold ? 'btn-status-available' : 'btn-status-sold'}" data-car-id="${v.id}" data-current="${v.status}" title="Change Status">
                     ${isSold ? (window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') + ' <span>Mark Available</span>' : '<span>Mark Available</span>') : (window.CZIcons ? CZIcons.soldDot('cz-icon-sm') + ' <span>Mark Sold</span>' : '<span>Mark Sold</span>')}
                   </button>
@@ -547,6 +554,17 @@ function renderTabInventory(container) {
       </div>
     </div>
   `;
+
+  // Edit vehicle details
+  container.querySelectorAll('.btn-edit-car').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-car-id');
+      showroomState.editingVehicleId = id;
+      showroomState.activeTab = 'add-car';
+      renderDashboard();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
 
   // Status toggle
   container.querySelectorAll('.btn-status-toggle').forEach((btn) => {
@@ -609,16 +627,30 @@ function renderTabInventory(container) {
 // TAB 2: ADD VEHICLE WITH CAMERA CAPTURE & AUTO-COMPRESSION (~0.5MB)
 // -------------------------------------------------------------
 function renderTabAddCar(container) {
-  showroomState.uploadedPhotos = [];
+  const editCar = showroomState.editingVehicleId
+    ? showroomState.inventory.find((v) => v.id === showroomState.editingVehicleId)
+    : null;
+  const isEditing = !!editCar;
+
+  showroomState.uploadedPhotos = (isEditing && Array.isArray(editCar.images))
+    ? editCar.images.map((url) => ({ dataUrl: url, sizeKB: 0, originalKB: 0, savings: 0, isExisting: true }))
+    : [];
 
   container.innerHTML = `
     <div class="add-car-card">
-      <div style="margin-bottom: 24px;">
-        <span class="badge-pill badge-score">Vehicle Listing Form</span>
-        <h2 style="font-family: var(--font-display); font-size: 1.5rem; color: #111827; margin-top: 6px;">Add a Pre-Owned Vehicle to Showroom Stock</h2>
-        <p style="font-size: 0.85rem; color: var(--text-muted);">
-          Fill in accurate vehicle details and capture or upload up to 5 clear car photos. Photos are automatically compressed to ~0.5 MB each to save database space while maintaining crystal clarity.
-        </p>
+      <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 24px;">
+        <div>
+          <span class="badge-pill badge-score">Vehicle Listing Form</span>
+          <h2 style="font-family: var(--font-display); font-size: 1.5rem; color: #111827; margin-top: 6px;">${isEditing ? 'Edit Vehicle Details' : 'Add a Pre-Owned Vehicle to Showroom Stock'}</h2>
+          <p style="font-size: 0.85rem; color: var(--text-muted);">
+            ${isEditing ? 'Update vehicle details, pricing, photos, or specifications for your live listing.' : 'Fill in accurate vehicle details and capture or upload up to 5 clear car photos. Photos are automatically compressed to ~0.5 MB each to save database space while maintaining crystal clarity.'}
+          </p>
+        </div>
+        ${isEditing ? `
+          <button type="button" id="btn-cancel-edit-car" class="btn-action-pill btn-showroom-edit" style="flex: 0 0 auto; padding: 8px 14px;">
+            <span>Cancel Edit</span>
+          </button>
+        ` : ''}
       </div>
 
       <form id="showroom-add-car-form">
@@ -627,34 +659,34 @@ function renderTabAddCar(container) {
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Car Brand *</label>
-            <input type="text" id="add-brand" class="form-input" placeholder="e.g. BMW, Hyundai, Toyota" required />
+            <input type="text" id="add-brand" class="form-input" placeholder="e.g. BMW, Hyundai, Toyota" value="${isEditing ? (editCar.brand || '') : ''}" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">Model Name *</label>
-            <input type="text" id="add-model" class="form-input" placeholder="e.g. 3 Series, Creta, Fortuner" required />
+            <input type="text" id="add-model" class="form-input" placeholder="e.g. 3 Series, Creta, Fortuner" value="${isEditing ? (editCar.model || '') : ''}" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">Variant / Trim *</label>
-            <input type="text" id="add-variant" class="form-input" placeholder="e.g. 330i M Sport / SX (O)" required />
+            <input type="text" id="add-variant" class="form-input" placeholder="e.g. 330i M Sport / SX (O)" value="${isEditing ? (editCar.variant || '') : ''}" required />
           </div>
         </div>
 
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Manufacturing Year *</label>
-            <input type="number" id="add-year" class="form-input" value="2023" min="2010" max="2026" required />
+            <input type="number" id="add-year" class="form-input" value="${isEditing ? (editCar.year || 2023) : 2023}" min="2010" max="2026" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">Selling Price (₹ in Rupees) *</label>
-            <input type="number" id="add-price" class="form-input" placeholder="e.g. 1540000" required />
+            <input type="number" id="add-price" class="form-input" placeholder="e.g. 1540000" value="${isEditing ? (editCar.price || '') : ''}" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">Odometer (KM Driven) *</label>
-            <input type="number" id="add-km" class="form-input" placeholder="e.g. 18200" required />
+            <input type="number" id="add-km" class="form-input" placeholder="e.g. 18200" value="${isEditing ? (editCar.kmDriven || '') : ''}" required />
           </div>
         </div>
 
@@ -662,28 +694,28 @@ function renderTabAddCar(container) {
           <div class="form-group">
             <label class="form-label">Fuel Type *</label>
             <select id="add-fuel" class="form-input">
-              <option value="Petrol">Petrol</option>
-              <option value="Diesel">Diesel</option>
-              <option value="Electric">Electric</option>
-              <option value="Hybrid">Hybrid</option>
-              <option value="CNG">CNG</option>
+              <option value="Petrol" ${isEditing && editCar.fuel === 'Petrol' ? 'selected' : ''}>Petrol</option>
+              <option value="Diesel" ${isEditing && editCar.fuel === 'Diesel' ? 'selected' : ''}>Diesel</option>
+              <option value="Electric" ${isEditing && editCar.fuel === 'Electric' ? 'selected' : ''}>Electric</option>
+              <option value="Hybrid" ${isEditing && editCar.fuel === 'Hybrid' ? 'selected' : ''}>Hybrid</option>
+              <option value="CNG" ${isEditing && editCar.fuel === 'CNG' ? 'selected' : ''}>CNG</option>
             </select>
           </div>
 
           <div class="form-group">
             <label class="form-label">Transmission *</label>
             <select id="add-trans" class="form-input">
-              <option value="Automatic">Automatic</option>
-              <option value="Manual">Manual</option>
+              <option value="Automatic" ${isEditing && editCar.transmission === 'Automatic' ? 'selected' : ''}>Automatic</option>
+              <option value="Manual" ${isEditing && editCar.transmission === 'Manual' ? 'selected' : ''}>Manual</option>
             </select>
           </div>
 
           <div class="form-group">
             <label class="form-label">Ownership Count *</label>
             <select id="add-owners" class="form-input">
-              <option value="1">1st Owner (Single Owner)</option>
-              <option value="2">2nd Owner</option>
-              <option value="3">3rd Owner</option>
+              <option value="1" ${isEditing && Number(editCar.owners) === 1 ? 'selected' : ''}>1st Owner (Single Owner)</option>
+              <option value="2" ${isEditing && Number(editCar.owners) === 2 ? 'selected' : ''}>2nd Owner</option>
+              <option value="3" ${isEditing && Number(editCar.owners) >= 3 ? 'selected' : ''}>3rd Owner</option>
             </select>
           </div>
         </div>
@@ -691,17 +723,17 @@ function renderTabAddCar(container) {
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Exterior Color</label>
-            <input type="text" id="add-color" class="form-input" placeholder="e.g. Polar White, Napoli Black" />
+            <input type="text" id="add-color" class="form-input" placeholder="e.g. Polar White, Napoli Black" value="${isEditing ? (editCar.color || '') : ''}" />
           </div>
 
           <div class="form-group">
             <label class="form-label">RTO Registration Number</label>
-            <input type="text" id="add-reg" class="form-input" placeholder="e.g. MH 02 FR 7192" />
+            <input type="text" id="add-reg" class="form-input" placeholder="e.g. MH 02 FR 7192" value="${isEditing ? (editCar.regNumber || '') : ''}" />
           </div>
 
           <div class="form-group">
             <label class="form-label">Engine & Displacement</label>
-            <input type="text" id="add-engine" class="form-input" placeholder="e.g. 1497 cc Turbo (158 bhp)" />
+            <input type="text" id="add-engine" class="form-input" placeholder="e.g. 1497 cc Turbo (158 bhp)" value="${isEditing ? (editCar.engineCC || '') : ''}" />
           </div>
         </div>
 
@@ -741,21 +773,31 @@ function renderTabAddCar(container) {
         <div class="form-section-title" style="margin-top: 30px;">3. Highlights & Certified Overview</div>
         <div class="form-group">
           <label class="form-label">Key Features (comma-separated)</label>
-          <input type="text" id="add-features" class="form-input" placeholder="e.g. Panoramic Sunroof, Ventilated Seats, ADAS, 360 Camera, Bose Audio" />
+          <input type="text" id="add-features" class="form-input" placeholder="e.g. Panoramic Sunroof, Ventilated Seats, ADAS, 360 Camera, Bose Audio" value="${isEditing ? (Array.isArray(editCar.features) ? editCar.features.join(', ') : (editCar.features || '')) : ''}" />
         </div>
 
         <div class="form-group" style="margin-top: 14px;">
           <label class="form-label">Vehicle Description</label>
-          <textarea id="add-desc" class="form-input" rows="4" placeholder="Detail the car condition, service history, tyre health, and warranty specifics..."></textarea>
+          <textarea id="add-desc" class="form-input" rows="4" placeholder="Detail the car condition, service history, tyre health, and warranty specifics...">${isEditing ? (editCar.description || '') : ''}</textarea>
         </div>
 
         <button type="submit" class="btn-portal-primary" id="btn-submit-car-listing" style="margin-top: 24px;">
-          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} Publish Vehicle to Live Marketplace</span>
+          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} ${isEditing ? 'Save Vehicle Changes' : 'Publish Vehicle to Live Marketplace'}</span>
           <span>→</span>
         </button>
       </form>
     </div>
   `;
+
+  if (showroomState.uploadedPhotos.length > 0) {
+    updatePhotoGrid();
+  }
+
+  document.getElementById('btn-cancel-edit-car')?.addEventListener('click', () => {
+    showroomState.editingVehicleId = null;
+    showroomState.activeTab = 'inventory';
+    renderDashboard();
+  });
 
   // Attach Camera & File Listeners
   document.getElementById('camera-input')?.addEventListener('change', async (e) => {
@@ -844,17 +886,22 @@ function updatePhotoGrid() {
 }
 
 async function submitNewCar() {
+  const editId = showroomState.editingVehicleId;
   const submitBtn = document.getElementById('btn-submit-car-listing');
   if (submitBtn) {
     submitBtn.disabled = true;
-    submitBtn.innerHTML = 'Publishing to Database & Marketplace...';
+    submitBtn.innerHTML = editId ? 'Saving Changes...' : 'Publishing to Database & Marketplace...';
   }
 
   try {
     const imageUrls = [];
 
-    // Upload compressed photos
+    // Upload newly added compressed photos; preserve existing URLs cleanly
     for (const photo of showroomState.uploadedPhotos) {
+      if (photo.isExisting || (photo.dataUrl && !photo.dataUrl.startsWith('data:'))) {
+        imageUrls.push(photo.dataUrl);
+        continue;
+      }
       try {
         const res = await fetch(`${API_BASE}/api/upload-photo`, {
           method: 'POST',
@@ -894,28 +941,52 @@ async function submitNewCar() {
     };
 
     try {
-      const res = await fetch(`${API_BASE}/api/showroom/vehicles`, {
-        method: 'POST',
+      const url = editId ? `${API_BASE}/api/showroom/vehicles/${editId}` : `${API_BASE}/api/showroom/vehicles`;
+      const method = editId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to list vehicle');
-      showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} ${payload.brand} ${payload.model} published on Marketplace!`);
+      if (!res.ok) throw new Error(data.error || 'Failed to save vehicle');
+      showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} ${payload.brand} ${payload.model} ${editId ? 'updated' : 'published on Marketplace'}!`);
+      showroomState.editingVehicleId = null;
       await loadDashboardData();
     } catch (apiErr) {
       console.warn('API call failed, saving to local inventory:', apiErr);
-      const newCar = {
-        ...payload,
-        id: `veh-local-${Date.now()}`,
-        status: 'Available',
-        createdAt: new Date().toISOString()
-      };
-      const existing = JSON.parse(localStorage.getItem(`carzoo_local_inv_${showroomState.showroom.id}`) || '[]');
-      existing.unshift(newCar);
-      localStorage.setItem(`carzoo_local_inv_${showroomState.showroom.id}`, JSON.stringify(existing));
-      showroomState.inventory.unshift(newCar);
-      showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} ${payload.brand} ${payload.model} saved to inventory!`);
+      if (editId) {
+        const idx = showroomState.inventory.findIndex((v) => v.id === editId);
+        if (idx >= 0) {
+          showroomState.inventory[idx] = {
+            ...showroomState.inventory[idx],
+            ...payload,
+            kmDriven: payload.km_driven,
+            regNumber: payload.reg_number,
+            engineCC: payload.engine_cc,
+            features: payload.features.split(',').map(f => f.trim()).filter(Boolean)
+          };
+        }
+        localStorage.setItem(`carzoo_local_inv_${showroomState.showroom.id}`, JSON.stringify(showroomState.inventory));
+        showroomState.editingVehicleId = null;
+        showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} ${payload.brand} ${payload.model} updated!`);
+      } else {
+        const newCar = {
+          ...payload,
+          id: `veh-local-${Date.now()}`,
+          kmDriven: payload.km_driven,
+          regNumber: payload.reg_number,
+          engineCC: payload.engine_cc,
+          features: payload.features.split(',').map(f => f.trim()).filter(Boolean),
+          status: 'Available',
+          createdAt: new Date().toISOString()
+        };
+        const existing = JSON.parse(localStorage.getItem(`carzoo_local_inv_${showroomState.showroom.id}`) || '[]');
+        existing.unshift(newCar);
+        localStorage.setItem(`carzoo_local_inv_${showroomState.showroom.id}`, JSON.stringify(existing));
+        showroomState.inventory.unshift(newCar);
+        showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-xs cz-icon-emerald') : '')} ${payload.brand} ${payload.model} saved to inventory!`);
+      }
     }
 
     showroomState.activeTab = 'inventory';
@@ -926,7 +997,7 @@ async function submitNewCar() {
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
-      submitBtn.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.zap('cz-icon-sm cz-icon-gold') : '')} Publish Vehicle to Live Marketplace</span><span>→</span>`;
+      submitBtn.innerHTML = `<span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.zap('cz-icon-sm cz-icon-gold') : '')} ${showroomState.editingVehicleId ? 'Save Vehicle Changes' : 'Publish Vehicle to Live Marketplace'}</span><span>→</span>`;
     }
   }
 }
