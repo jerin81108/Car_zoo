@@ -2,7 +2,7 @@
 /**
  * CarZoo — Certified Automotive Marketplace Controller (Buyer App)
  * Handles vehicle browsing, search, multi-criteria filtering, detail modals,
- * side-by-side comparison matrix, customer enquiries, and direct showroom call/WhatsApp actions.
+ * side-by-side comparison matrix, customer enquiries, and direct showroom phone calls.
  * Supports both live Python SQLite backend and resilient offline preview fallback.
  */
 
@@ -14,13 +14,16 @@ if (typeof window.storedApi === 'undefined') {
   window.storedApi = localStorage.getItem('carzoo_api_url') || (window.CARZOO_API_BASE || '');
 }
 if (typeof window.API_BASE === 'undefined') {
-  window.API_BASE = window.storedApi || ((window.location.protocol === 'file:' || window.isAndroidApp) ? 'http://10.50.15.135:5000' : '');
+  const fallbackIp = window.CARZOO_SERVER_IP || '10.214.25.198';
+  window.API_BASE = window.storedApi || ((window.location.protocol === 'file:' || window.isAndroidApp) ? `http://${fallbackIp}:5000` : '');
 }
 var isAndroidApp = window.isAndroidApp;
 var storedApi = window.storedApi;
 var API_BASE = window.API_BASE;
 
 const state = {
+  buyerUser: JSON.parse(localStorage.getItem('carzoo_buyer_user') || 'null'),
+  selectedDistrict: localStorage.getItem('carzoo_buyer_district') || 'All',
   vehicles: [],
   showrooms: [],
   wishlist: JSON.parse(localStorage.getItem('carzoo_buyer_wishlist') || '["veh-001", "veh-003"]'),
@@ -34,10 +37,26 @@ const state = {
     city: 'All',
     showroom: 'All',
     minPrice: 0,
-    maxPrice: 999999999,
+    maxPrice: 10000000,
+    brands: [],
+    categories: [],
+    years: [],
+    assurances: [],
+    kmRanges: [],
+    fuels: [],
+    bodyTypes: [],
+    transmissions: [],
+    colors: [],
+    features: [],
+    seats: [],
+    owners: [],
+    rtos: [],
+    safeties: [],
+    discounts: [],
     onlyWishlist: false
   },
   sortBy: 'featured',
+  activeTab: 'explore',
   activeVehicle: null
 };
 
@@ -115,9 +134,25 @@ async function loadMarketplaceData() {
 
 function populateShowroomDropdowns() {
   const select = document.getElementById('hero-showroom-select');
-  if (!select) return;
-  select.innerHTML = `<option value="All">All Certified Showrooms</option>` +
-    state.showrooms.map((s) => `<option value="${s.id}">${s.name} (${s.city})</option>`).join('');
+  if (select) {
+    select.innerHTML = `<option value="All">All Certified Showrooms</option>` +
+      state.showrooms.map((s) => `<option value="${s.id}">${s.name} (${s.city})</option>`).join('');
+  }
+
+  const carDrop = document.getElementById('search-car-dropdown');
+  if (carDrop && state.vehicles && state.vehicles.length > 0) {
+    const brands = [...new Set(state.vehicles.map(v => v.brand).filter(Boolean))].sort();
+    const models = [...new Set(state.vehicles.map(v => `${v.brand} ${v.model}`).filter(Boolean))].sort();
+    const prevVal = carDrop.value || 'All';
+    carDrop.innerHTML = `<option value="All">All Cars & Brands</option>` +
+      `<optgroup label="Brands">` +
+      brands.map(b => `<option value="brand:${b}">${b}</option>`).join('') +
+      `</optgroup>` +
+      `<optgroup label="Models">` +
+      models.map(m => `<option value="model:${m}">${m}</option>`).join('') +
+      `</optgroup>`;
+    carDrop.value = Array.from(carDrop.options).some(o => o.value === prevVal) ? prevVal : 'All';
+  }
 }
 
 // -------------------------------------------------------------
@@ -125,55 +160,192 @@ function populateShowroomDropdowns() {
 // -------------------------------------------------------------
 function getFilteredVehicles() {
   return state.vehicles.filter((v) => {
-    // Wishlist filter
+    // 1. Wishlist filter
     if (state.filters.onlyWishlist && !state.wishlist.includes(v.id)) {
       return false;
     }
 
-    // Keyword match
+    // 2. Keyword match (search bar)
     if (state.filters.query) {
       const q = state.filters.query.toLowerCase();
-      const match = `${v.brand} ${v.model} ${v.variant || ''} ${v.showroomCity || ''} ${v.showroomName || ''}`.toLowerCase();
+      const match = `${v.brand} ${v.model} ${v.variant || ''} ${v.showroomCity || ''} ${v.showroomName || ''} ${v.fuel || ''} ${v.transmission || ''}`.toLowerCase();
       if (!match.includes(q)) return false;
     }
 
-    // Brand filter
-    if (state.filters.brand !== 'All' && v.brand.toLowerCase() !== state.filters.brand.toLowerCase()) {
+    // 3. Budget (Price Range) - when maxPrice is at ceiling (1 Cr+), allow 1 Cr+ cars too
+    if (v.price < state.filters.minPrice) {
+      return false;
+    }
+    if (state.filters.maxPrice < 10000000 && v.price > state.filters.maxPrice) {
       return false;
     }
 
-    // Category / Body Style
-    if (state.filters.category !== 'All') {
+    // 4. Make & Model (Brands)
+    if (state.filters.brands && state.filters.brands.length > 0) {
+      if (!state.filters.brands.some(b => v.brand.toLowerCase() === b.toLowerCase())) {
+        return false;
+      }
+    } else if (state.filters.brand && state.filters.brand !== 'All') {
+      if (v.brand.toLowerCase() !== state.filters.brand.toLowerCase()) {
+        return false;
+      }
+    }
+
+    // 5. Car Category & Body Style helpers
+    const combinedDesc = `${v.brand} ${v.model} ${v.variant || ''} ${v.description || ''}`.toLowerCase();
+    const isMUV = combinedDesc.includes('innova') || combinedDesc.includes('crysta') || combinedDesc.includes('ertiga') || combinedDesc.includes('carens') || combinedDesc.includes('muv');
+    const isSUV = !isMUV && (combinedDesc.includes('creta') || combinedDesc.includes('thar') || combinedDesc.includes('fortuner') || combinedDesc.includes('seltos') || combinedDesc.includes('safari') || combinedDesc.includes('xuv') || combinedDesc.includes('glc') || combinedDesc.includes('macan') || combinedDesc.includes('nexon') || combinedDesc.includes('suv'));
+    const isSedan = combinedDesc.includes('3 series') || combinedDesc.includes('c-class') || combinedDesc.includes('city') || combinedDesc.includes('virtus') || combinedDesc.includes('a4') || combinedDesc.includes('verna') || combinedDesc.includes('sedan');
+    const isHatchback = combinedDesc.includes('swift') || combinedDesc.includes('i20') || combinedDesc.includes('baleno') || combinedDesc.includes('polo') || combinedDesc.includes('hatchback');
+    const isLuxury = v.price >= 2500000 || combinedDesc.includes('bmw') || combinedDesc.includes('mercedes') || combinedDesc.includes('audi') || combinedDesc.includes('porsche');
+    const isEV = v.fuel === 'Electric' || combinedDesc.includes('nexon ev') || combinedDesc.includes('ioniq') || combinedDesc.includes('electric');
+    const isCoupe = combinedDesc.includes('panamera') || combinedDesc.includes('coupe') || combinedDesc.includes('amg gt');
+
+    if (state.filters.categories && state.filters.categories.length > 0) {
+      const matchCat = state.filters.categories.some(cat => {
+        if (cat === 'suv') return isSUV;
+        if (cat === 'sedan') return isSedan;
+        if (cat === 'hatchback') return isHatchback;
+        if (cat === 'luxury') return isLuxury;
+        if (cat === 'electric') return isEV;
+        return true;
+      });
+      if (!matchCat) return false;
+    } else if (state.filters.category && state.filters.category !== 'All') {
       const cat = state.filters.category.toLowerCase();
-      const combined = `${v.model} ${v.variant || ''}`.toLowerCase();
-      if (cat === 'suv' && !combined.includes('creta') && !combined.includes('thar') && !combined.includes('fortuner') && !combined.includes('seltos') && !combined.includes('ev') && !combined.includes('safari') && !combined.includes('xuv')) return false;
-      if (cat === 'sedan' && !combined.includes('3 series') && !combined.includes('c-class') && !combined.includes('city') && !combined.includes('virtus') && !combined.includes('a4') && !combined.includes('verna')) return false;
-      if (cat === 'hatchback' && !combined.includes('swift') && !combined.includes('i20') && !combined.includes('baleno') && !combined.includes('polo')) return false;
-      if (cat === 'ev' && v.fuel !== 'Electric') return false;
+      if (cat === 'suv' && !isSUV) return false;
+      if (cat === 'sedan' && !isSedan) return false;
+      if (cat === 'hatchback' && !isHatchback) return false;
+      if (cat === 'luxury' && !isLuxury) return false;
+      if (cat === 'electric' && !isEV) return false;
     }
 
-    // Fuel filter
-    if (state.filters.fuel !== 'All' && v.fuel.toLowerCase() !== state.filters.fuel.toLowerCase()) {
+    // 6. Model Year
+    if (state.filters.years && state.filters.years.length > 0) {
+      const matchYear = state.filters.years.some(yr => {
+        if (yr === 'older') return v.year <= 2020;
+        if (yr === '2024') return v.year >= 2024;
+        return v.year === Number(yr);
+      });
+      if (!matchYear) return false;
+    }
+
+    // 7. Return Assurance (all certified stock qualifies)
+    if (state.filters.assurances && state.filters.assurances.length > 0) {
+      // All certified showroom cars qualify
+    }
+
+    // 8. Kms Driven
+    if (state.filters.kmRanges && state.filters.kmRanges.length > 0) {
+      const matchKm = state.filters.kmRanges.some(km => {
+        if (km === 'under-10k') return v.kmDriven < 10000;
+        if (km === '10k-30k') return v.kmDriven >= 10000 && v.kmDriven <= 30000;
+        if (km === '30k-60k') return v.kmDriven > 30000 && v.kmDriven <= 60000;
+        if (km === '60k-plus') return v.kmDriven > 60000;
+        return true;
+      });
+      if (!matchKm) return false;
+    }
+
+    // 9. Fuel
+    if (state.filters.fuels && state.filters.fuels.length > 0) {
+      if (!state.filters.fuels.some(f => v.fuel && v.fuel.toLowerCase() === f.toLowerCase())) {
+        return false;
+      }
+    } else if (state.filters.fuel && state.filters.fuel !== 'All') {
+      if (v.fuel.toLowerCase() !== state.filters.fuel.toLowerCase()) return false;
+    }
+
+    // 10. Body Type
+    if (state.filters.bodyTypes && state.filters.bodyTypes.length > 0) {
+      const matchBody = state.filters.bodyTypes.some(b => {
+        if (b === 'SUV') return isSUV;
+        if (b === 'Sedan') return isSedan;
+        if (b === 'Hatchback') return isHatchback;
+        if (b === 'Coupe') return isCoupe;
+        if (b === 'MUV') return isMUV;
+        return false;
+      });
+      if (!matchBody) return false;
+    }
+
+    // 11. Transmission
+    if (state.filters.transmissions && state.filters.transmissions.length > 0) {
+      if (!state.filters.transmissions.some(t => v.transmission && v.transmission.toLowerCase() === t.toLowerCase())) {
+        return false;
+      }
+    } else if (state.filters.transmission && state.filters.transmission !== 'All') {
+      if (v.transmission.toLowerCase() !== state.filters.transmission.toLowerCase()) return false;
+    }
+
+    // 12. Color
+    if (state.filters.colors && state.filters.colors.length > 0) {
+      if (!state.filters.colors.some(c => {
+        if (!v.color) return false;
+        const vc = v.color.toLowerCase();
+        if (c.toLowerCase() === 'grey') return vc.includes('grey') || vc.includes('gray') || vc.includes('silver');
+        return vc.includes(c.toLowerCase());
+      })) {
+        return false;
+      }
+    }
+
+    // 13. Features
+    if (state.filters.features && state.filters.features.length > 0) {
+      const featText = `${(v.features || []).join(' ')} ${v.description || ''}`.toLowerCase();
+      const matchFeat = state.filters.features.some(f => {
+        return featText.includes(f.toLowerCase());
+      });
+      if (!matchFeat) return false;
+    }
+
+    // 14. Seats
+    if (state.filters.seats && state.filters.seats.length > 0) {
+      const seats = combinedDesc.includes('thar') ? 4 : ((combinedDesc.includes('fortuner') || combinedDesc.includes('safari') || combinedDesc.includes('innova')) ? 7 : 5);
+      if (!state.filters.seats.includes(String(seats))) {
+        return false;
+      }
+    }
+
+    // 15. Owners
+    if (state.filters.owners && state.filters.owners.length > 0) {
+      const matchOwner = state.filters.owners.some(o => {
+        if (o === '3+') return v.owners >= 3;
+        return v.owners === Number(o);
+      });
+      if (!matchOwner) return false;
+    }
+
+    // 16. RTO
+    if (state.filters.rtos && state.filters.rtos.length > 0) {
+      if (!state.filters.rtos.some(rto => v.regNumber && v.regNumber.toUpperCase().startsWith(rto.toUpperCase()))) {
+        return false;
+      }
+    }
+
+    // 17. Safety
+    if (state.filters.safeties && state.filters.safeties.length > 0) {
+      const safetyText = `${(v.features || []).join(' ')} ${v.description || ''}`.toLowerCase();
+      const matchSafety = state.filters.safeties.some(s => {
+        if (s === '5star') return (v.inspectionScore || 0) >= 97 || safetyText.includes('5-star');
+        if (s === '6airbags') return safetyText.includes('airbag') || v.price >= 1400000;
+        if (s === 'adas') return safetyText.includes('adas');
+        if (s === 'esp') return safetyText.includes('stability') || safetyText.includes('esp') || (v.inspectionScore || 0) >= 97;
+        return true;
+      });
+      if (!matchSafety) return false;
+    }
+
+    // 18. Discount
+    if (state.filters.discounts && state.filters.discounts.length > 0) {
+      // Verified deals
+    }
+
+    // City & Showroom filters
+    if (state.filters.city && state.filters.city !== 'All' && v.showroomCity && !v.showroomCity.toLowerCase().includes(state.filters.city.toLowerCase())) {
       return false;
     }
-
-    // Transmission filter
-    if (state.filters.transmission !== 'All' && v.transmission.toLowerCase() !== state.filters.transmission.toLowerCase()) {
-      return false;
-    }
-
-    // City filter
-    if (state.filters.city !== 'All' && v.showroomCity && !v.showroomCity.toLowerCase().includes(state.filters.city.toLowerCase())) {
-      return false;
-    }
-
-    // Showroom filter
-    if (state.filters.showroom !== 'All' && v.showroomId !== state.filters.showroom) {
-      return false;
-    }
-
-    // Price range
-    if (v.price < state.filters.minPrice || v.price > state.filters.maxPrice) {
+    if (state.filters.showroom && state.filters.showroom !== 'All' && v.showroomId !== state.filters.showroom) {
       return false;
     }
 
@@ -196,33 +368,155 @@ function resetAllFilters() {
   state.filters.city = 'All';
   state.filters.showroom = 'All';
   state.filters.minPrice = 0;
-  state.filters.maxPrice = 999999999;
+  state.filters.maxPrice = 10000000;
+  state.filters.brands = [];
+  state.filters.categories = [];
+  state.filters.years = [];
+  state.filters.assurances = [];
+  state.filters.kmRanges = [];
+  state.filters.fuels = [];
+  state.filters.bodyTypes = [];
+  state.filters.transmissions = [];
+  state.filters.colors = [];
+  state.filters.features = [];
+  state.filters.seats = [];
+  state.filters.owners = [];
+  state.filters.rtos = [];
+  state.filters.safeties = [];
+  state.filters.discounts = [];
   state.filters.onlyWishlist = false;
 
   const qInput = document.getElementById('hero-search-input');
   if (qInput) qInput.value = '';
 
-  const bSelect = document.getElementById('hero-brand-select');
-  if (bSelect) bSelect.value = 'All';
+  const mobSearch = document.getElementById('mob-search-input');
+  if (mobSearch) mobSearch.value = '';
 
-  const cSelect = document.getElementById('hero-category-select');
-  if (cSelect) cSelect.value = 'All';
+  const dedSearch = document.getElementById('dedicated-search-input');
+  if (dedSearch) dedSearch.value = '';
+  const dedClear = document.getElementById('btn-clear-dedicated-search');
+  if (dedClear) dedClear.style.display = 'none';
 
-  const pSelect = document.getElementById('hero-budget-select');
-  if (pSelect) pSelect.value = 'All';
+  const slider = document.getElementById('filter-budget-slider');
+  if (slider) slider.value = 10000000;
 
-  const sSelect = document.getElementById('hero-showroom-select');
-  if (sSelect) sSelect.value = 'All';
+  const maxValLabel = document.getElementById('budget-max-val');
+  if (maxValLabel) maxValLabel.textContent = '₹ 1,00,00,000';
+
+  const minValLabel = document.getElementById('budget-min-val');
+  if (minValLabel) minValLabel.textContent = '₹ 0';
+
+  document.querySelectorAll('.budget-pill').forEach(p => p.classList.remove('active'));
+  document.querySelector('.budget-pill[data-min="0"][data-max="10000000"]')?.classList.add('active');
+
+  document.querySelectorAll('.filters-sidebar input[type="checkbox"]').forEach(c => c.checked = false);
+
+  const brandSearch = document.getElementById('filter-brand-search');
+  if (brandSearch) {
+    brandSearch.value = '';
+    document.querySelectorAll('#filter-brands-list .filter-checkbox-item').forEach(i => i.style.display = 'flex');
+  }
 
   document.querySelectorAll('.chip-btn').forEach((c) => c.classList.remove('active'));
   document.querySelector('.chip-btn[data-filter="all"]')?.classList.add('active');
+
+  const headerBadge = document.getElementById('filters-active-count');
+  const mobBadge = document.getElementById('mobile-filter-badge');
+  const triggerBtn = document.getElementById('btn-open-filters');
+  if (headerBadge) headerBadge.style.display = 'none';
+  if (mobBadge) mobBadge.style.display = 'none';
+  if (triggerBtn) triggerBtn.classList.remove('has-active');
 
   renderCarsGrid();
 }
 
 // -------------------------------------------------------------
-// RENDER VEHICLE CARDS GRID
+// RENDER VEHICLE CARDS GRID (Shared Card Builder)
 // -------------------------------------------------------------
+function buildCarCardHTML(v) {
+  const isWishlisted = state.wishlist.includes(v.id);
+  const imgUrl = v.images?.[0] || 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80';
+  const emi = calculateEMI(v.price);
+  const isSold = v.status === 'Sold';
+
+  const sName = v.showroomName || 'Certified Showroom';
+  const sCity = v.showroomCity || 'India';
+  const sPhone = v.showroomPhone || '+91 98450 12345';
+  const telUrl = `tel:${sPhone}`;
+
+  return `
+    <article class="car-card ${isSold ? 'car-card-sold' : ''}" data-id="${v.id}">
+      <div class="car-card-media">
+        <img class="car-card-img" src="${imgUrl}" alt="${v.brand} ${v.model}" loading="lazy" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80';" />
+        
+        <div class="media-badge-left">
+          <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${v.inspectionScore || 98}/100 Inspected</span>
+          ${isSold ? `<span class="badge-pill badge-sold">${(window.CZIcons ? CZIcons.soldDot('cz-icon-sm') : '')} SOLD</span>` : ''}
+        </div>
+
+        <span class="car-photo-badge">${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${v.images?.length || 1} Photos</span>
+
+        <button class="btn-wishlist-toggle ${isWishlisted ? 'active' : ''}" data-wishlist-id="${v.id}" title="${isWishlisted ? 'Remove from Saved' : 'Save to Wishlist'}" aria-label="Save to Wishlist">
+          <svg viewBox="0 0 24 24" style="width: 20px; height: 20px; fill: ${isWishlisted ? '#E2253E' : 'none'}; stroke: #E2253E; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;">
+            <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="car-card-body">
+        <div class="car-title-row">
+          <h3 class="car-title">${v.year} ${v.brand} ${v.model}</h3>
+          <div class="car-variant">${v.variant || 'Standard'}</div>
+        </div>
+
+        <div class="car-specs-summary">
+          <span class="spec-point">${formatKM(v.kmDriven)}</span>
+          <span class="spec-separator">•</span>
+          <span class="spec-point">${v.fuel}</span>
+          <span class="spec-separator">•</span>
+          <span class="spec-point">${v.transmission}</span>
+        </div>
+        <div class="car-location-tag">
+          <span>${v.owners} Owner</span>
+          <span class="spec-separator">•</span>
+          <span style="display: inline-flex; align-items: center; gap: 2px;">${(window.CZIcons ? CZIcons.location('cz-icon-xs cz-icon-rose') : '')} ${sCity}</span>
+        </div>
+
+        <div class="car-price-row">
+          <div>
+            <div class="car-price">${formatPrice(v.price)}</div>
+            <div class="car-emi">EMI <strong>${emi}</strong></div>
+          </div>
+          <div class="car-warranty-badge">
+            <span>${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} 1-Yr Warranty</span>
+          </div>
+        </div>
+
+        <!-- Verified Showroom Attribution Bar -->
+        <div class="car-showroom-sub">
+          <span class="showroom-name-text">${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} <strong>${sName}</strong></span>
+          <span style="color: #10b981; margin-left: 4px; display: inline-flex; align-items: center; gap: 2px;" title="Verified Showroom Partner">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified</span>
+        </div>
+
+        <!-- Direct Showroom Phone Contact Bar -->
+        <div class="car-direct-contact-row">
+          <a href="${telUrl}" class="btn-card-call" title="Call Showroom Directly">
+            <span>${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} Call Showroom</span>
+          </a>
+        </div>
+
+        <!-- Card Actions (Full Width Details) -->
+        <div class="car-card-actions">
+          <button class="btn-card-primary btn-view-car" data-car-id="${v.id}" style="width: 100%; justify-content: center;">
+            <span>View Full Details</span>
+            <span>→</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
 function renderCarsGrid() {
   const container = document.getElementById('cars-grid');
   const countEl = document.getElementById('results-count-num');
@@ -241,108 +535,98 @@ function renderCarsGrid() {
       </div>
     `;
     document.getElementById('btn-reset-filters-empty')?.addEventListener('click', resetAllFilters);
+    renderSearchTabGrid();
     return;
   }
 
-  container.innerHTML = filtered.map((v) => {
-    const isWishlisted = state.wishlist.includes(v.id);
-    const isCompared = state.compareList.includes(v.id);
-    const imgUrl = v.images?.[0] || 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80';
-    const emi = calculateEMI(v.price);
-    const isSold = v.status === 'Sold';
-
-    const sName = v.showroomName || 'Certified Showroom';
-    const sCity = v.showroomCity || 'India';
-    const sPhone = v.showroomPhone || '+91 98450 12345';
-
-    // Direct Showroom Contact Links
-    const cleanPhone = (sPhone || '').replace(/\D/g, '');
-    const waText = encodeURIComponent(`Hello ${sName}, I am interested in the ${v.year} ${v.brand} ${v.model} (${formatPrice(v.price)}) listed on CarZoo. Can you share the inspection report and test drive schedule?`);
-    const waUrl = `https://wa.me/91${cleanPhone.slice(-10)}?text=${waText}`;
-    const telUrl = `tel:${sPhone}`;
-
-    return `
-      <article class="car-card ${isSold ? 'car-card-sold' : ''}" data-id="${v.id}">
-        <div class="car-card-media">
-          <img class="car-card-img" src="${imgUrl}" alt="${v.brand} ${v.model}" loading="lazy" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80';" />
-          
-          <div class="media-badge-left">
-            <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${v.inspectionScore || 98}/100 Inspected</span>
-            ${isSold ? `<span class="badge-pill badge-sold">${(window.CZIcons ? CZIcons.soldDot('cz-icon-sm') : '')} SOLD</span>` : ''}
-          </div>
-
-          <span class="car-photo-badge">${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${v.images?.length || 1} Photos</span>
-
-          <button class="btn-wishlist-toggle ${isWishlisted ? 'active' : ''}" data-wishlist-id="${v.id}" title="${isWishlisted ? 'Remove from Saved' : 'Save to Wishlist'}" aria-label="Save to Wishlist">
-            <svg viewBox="0 0 24 24" style="width: 20px; height: 20px; fill: ${isWishlisted ? '#E2253E' : 'none'}; stroke: #E2253E; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;">
-              <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
-            </svg>
-          </button>
-        </div>
-
-        <div class="car-card-body">
-          <div class="car-title-row">
-            <h3 class="car-title">${v.year} ${v.brand} ${v.model}</h3>
-            <div class="car-variant">${v.variant || 'Standard'}</div>
-          </div>
-
-          <div class="car-specs-summary">
-            <span class="spec-point">${formatKM(v.kmDriven)}</span>
-            <span class="spec-separator">•</span>
-            <span class="spec-point">${v.fuel}</span>
-            <span class="spec-separator">•</span>
-            <span class="spec-point">${v.transmission}</span>
-          </div>
-          <div class="car-location-tag">
-            <span>${v.owners} Owner</span>
-            <span class="spec-separator">•</span>
-            <span style="display: inline-flex; align-items: center; gap: 2px;">${(window.CZIcons ? CZIcons.location('cz-icon-xs cz-icon-rose') : '')} ${sCity}</span>
-          </div>
-
-          <div class="car-price-row">
-            <div>
-              <div class="car-price">${formatPrice(v.price)}</div>
-              <div class="car-emi">EMI <strong>${emi}</strong></div>
-            </div>
-            <div class="car-warranty-badge">
-              <span>${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} 1-Yr Warranty</span>
-            </div>
-          </div>
-
-          <!-- Verified Showroom Attribution Bar -->
-          <div class="car-showroom-sub">
-            <span class="showroom-name-text">${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} <strong>${sName}</strong></span>
-            <span style="color: #10b981; margin-left: 4px; display: inline-flex; align-items: center; gap: 2px;" title="Verified Showroom Partner">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified</span>
-          </div>
-
-          <!-- Direct Showroom Phone & WhatsApp Contact Bar -->
-          <div class="car-direct-contact-row">
-            <a href="${telUrl}" class="btn-card-call" title="Call Showroom Directly">
-              <span>${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} Call</span>
-            </a>
-            <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn-card-wa" title="Chat on WhatsApp">
-              <span>${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald cz-icon-fill') : '')} WhatsApp</span>
-            </a>
-          </div>
-
-          <!-- Card Actions (Full Width Details) -->
-          <div class="car-card-actions">
-            <button class="btn-card-primary btn-view-car" data-car-id="${v.id}" style="width: 100%; justify-content: center;">
-              <span>View Full Details</span>
-              <span>→</span>
-            </button>
-          </div>
-        </div>
-      </article>
-    `;
-  }).join('');
-
-  attachCardEvents();
+  container.innerHTML = filtered.map(buildCarCardHTML).join('');
+  attachCardEvents(container);
+  renderSearchTabGrid();
 }
 
-function attachCardEvents() {
+function renderSearchTabGrid() {
+  const searchContainer = document.getElementById('search-results-grid');
+  const searchCountEl = document.getElementById('search-results-count');
+  if (!searchContainer) return;
+
+  const q = (state.filters.query || '').toLowerCase().trim();
+  const carDropVal = document.getElementById('search-car-dropdown')?.value || 'All';
+  const fuelDropVal = document.getElementById('search-fuel-dropdown')?.value || 'All';
+
+  // Keep Search page clean initially until user types or selects a dropdown filter
+  if (!q && carDropVal === 'All' && fuelDropVal === 'All') {
+    if (searchCountEl) {
+      searchCountEl.textContent = 'Type a car name or select a filter above';
+    }
+    searchContainer.innerHTML = `
+      <div class="search-empty-prompt">
+        <div style="margin-bottom: 10px;"><svg class="cz-icon cz-icon-xl" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></div>
+        <h3 style="font-size: 1.05rem; color: #163459; margin: 0 0 6px 0; font-weight: 800;">Search Certified Cars</h3>
+        <p style="font-size: 0.82rem; color: #64748B; margin: 0;">Start typing above or choose a Car Brand / Fuel / City from the dropdown filter.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const matches = state.vehicles.filter((v) => {
+    if (q) {
+      const text = `${v.brand} ${v.model} ${v.variant || ''} ${v.showroomCity || ''} ${v.showroomName || ''} ${v.fuel || ''} ${v.transmission || ''} ${v.year || ''}`.toLowerCase();
+      if (!text.includes(q)) return false;
+    }
+    if (carDropVal !== 'All') {
+      if (carDropVal.startsWith('brand:')) {
+        const b = carDropVal.slice(6).toLowerCase();
+        if ((v.brand || '').toLowerCase() !== b) return false;
+      } else if (carDropVal.startsWith('model:')) {
+        const m = carDropVal.slice(6).toLowerCase();
+        if (`${v.brand} ${v.model}`.toLowerCase() !== m) return false;
+      }
+    }
+    if (fuelDropVal !== 'All') {
+      if (fuelDropVal.startsWith('fuel:')) {
+        if ((v.fuel || '').toLowerCase() !== fuelDropVal.slice(5).toLowerCase()) return false;
+      } else if (fuelDropVal.startsWith('trans:')) {
+        if ((v.transmission || '').toLowerCase() !== fuelDropVal.slice(6).toLowerCase()) return false;
+      } else if (fuelDropVal.startsWith('city:')) {
+        if (!(v.showroomCity || '').toLowerCase().includes(fuelDropVal.slice(5).toLowerCase())) return false;
+      }
+    }
+    return true;
+  });
+
+  if (searchCountEl) {
+    searchCountEl.textContent = `${matches.length} ${matches.length === 1 ? 'car' : 'cars'} found`;
+  }
+
+  if (matches.length === 0) {
+    searchContainer.innerHTML = `
+      <div class="no-results-box" style="grid-column: 1 / -1; text-align: center; padding: 50px 16px; background: #F8FAFC; border-radius: 14px; border: 1px solid #E2E8F0;">
+        <h3 style="font-size: 1.15rem; color: #163459; margin-bottom: 8px;">No matching cars found</h3>
+        <p style="color: #64748B; font-size: 0.85rem; margin-bottom: 14px;">Try another keyword or reset the dropdown filters.</p>
+        <button id="btn-clear-search-empty" class="btn-card-primary" style="padding: 9px 20px; margin: 0 auto;">Clear Search</button>
+      </div>
+    `;
+    document.getElementById('btn-clear-search-empty')?.addEventListener('click', () => {
+      state.filters.query = '';
+      const dedInp = document.getElementById('dedicated-search-input');
+      if (dedInp) dedInp.value = '';
+      const carDrop = document.getElementById('search-car-dropdown');
+      if (carDrop) carDrop.value = 'All';
+      const fuelDrop = document.getElementById('search-fuel-dropdown');
+      if (fuelDrop) fuelDrop.value = 'All';
+      renderSearchTabGrid();
+    });
+    return;
+  }
+
+  searchContainer.innerHTML = matches.map(buildCarCardHTML).join('');
+  attachCardEvents(searchContainer);
+}
+
+function attachCardEvents(scopeEl) {
+  const root = scopeEl || document;
   // Whole card click opens detail modal (Flipkart/Amazon behavior)
-  document.querySelectorAll('.car-card').forEach((card) => {
+  root.querySelectorAll('.car-card').forEach((card) => {
     card.addEventListener('click', (e) => {
       if (e.target.closest('button') || e.target.closest('a') || e.target.closest('.btn-wishlist-toggle')) {
         return;
@@ -351,22 +635,22 @@ function attachCardEvents() {
     });
   });
 
-  document.querySelectorAll('.btn-view-car').forEach((btn) => {
+  root.querySelectorAll('.btn-view-car').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       openVehicleDetailModal(btn.getAttribute('data-car-id'));
     });
   });
 
-  document.querySelectorAll('.btn-wishlist-toggle').forEach((btn) => {
+  root.querySelectorAll('.btn-wishlist-toggle').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       toggleWishlist(btn.getAttribute('data-wishlist-id'));
     });
   });
 
-  // Prevent sticky active/focus resize on Call & WhatsApp touch
-  document.querySelectorAll('.btn-card-call, .btn-card-wa, .btn-detail-contact').forEach((btn) => {
+  // Prevent sticky active/focus resize on Call touch
+  root.querySelectorAll('.btn-card-call, .btn-detail-contact').forEach((btn) => {
     btn.addEventListener('touchend', () => {
       setTimeout(() => btn.blur(), 80);
     });
@@ -385,8 +669,6 @@ function renderShowrooms() {
 
   container.innerHTML = state.showrooms.map((s) => {
     const liveCars = state.vehicles.filter((v) => v.showroomId === s.id && v.status === 'Available').length;
-    const cleanPhone = (s.phone || '').replace(/\D/g, '');
-    const waUrl = `https://wa.me/91${cleanPhone.slice(-10)}?text=${encodeURIComponent(`Hello ${s.name}, I found your certified showroom on CarZoo. Can you share your current available pre-owned inventory?`)}`;
 
     return `
       <div class="showroom-card" data-showroom-id="${s.id}">
@@ -408,10 +690,9 @@ function renderShowrooms() {
             <span style="display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} ${s.address}, ${s.city}</span>
           </div>
 
-          <!-- Direct Showroom Phone & WhatsApp -->
+          <!-- Direct Showroom Phone -->
           <div class="showroom-contact-pills">
             <a href="tel:${s.phone}" class="showroom-phone-pill" style="display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} ${s.phone}</a>
-            <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="showroom-wa-pill" style="display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald cz-icon-fill') : '')} WhatsApp</a>
           </div>
 
           <div class="showroom-card-footer">
@@ -464,7 +745,6 @@ async function openVehicleDetailModal(carId) {
       const shr = state.showrooms.find((s) => s.id === raw.showroomId) || {
         name: raw.showroomName || 'Certified Dealer',
         phone: raw.showroomPhone || '+91 98450 12345',
-        whatsapp: raw.showroomWhatsapp || '919845012345',
         city: raw.showroomCity || 'India',
         address: 'Verified Automotive Hub',
         rating: 4.8
@@ -489,8 +769,6 @@ async function openVehicleDetailModal(carId) {
     rating: 4.8
   };
 
-  const cleanPhone = (showroomInfo.phone || '').replace(/\D/g, '');
-  const waUrl = `https://wa.me/91${cleanPhone.slice(-10)}?text=${encodeURIComponent(`Hello ${showroomInfo.name}, I am interested in the ${v.year} ${v.brand} ${v.model} (${formatPrice(v.price)}) on CarZoo. Please share inspection report & test drive options.`)}`;
   const telUrl = `tel:${showroomInfo.phone}`;
 
   container.innerHTML = `
@@ -512,13 +790,10 @@ async function openVehicleDetailModal(carId) {
           </div>
         </div>
 
-        <!-- 1-Tap Quick Action Buttons (Call Showroom & WhatsApp) -->
+        <!-- 1-Tap Quick Action Button (Call Showroom) -->
         <div class="detail-direct-action-bar">
           <a href="${telUrl}" class="btn-detail-contact btn-detail-call">
-            ${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} <span>Call Showroom</span>
-          </a>
-          <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn-detail-contact btn-detail-wa">
-            ${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald cz-icon-fill') : '')} <span>WhatsApp Showroom</span>
+            ${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} <span>Call Showroom (${showroomInfo.phone})</span>
           </a>
         </div>
       </div>
@@ -598,10 +873,13 @@ async function openVehicleDetailModal(carId) {
             <h4 style="font-family: var(--font-display); font-size: 0.98rem; color: #163459; margin-bottom: 4px;">Book Test Drive / Enquiry</h4>
             <form id="public-enquiry-form">
               <div class="form-group" style="margin-bottom: 8px;">
-                <input type="text" id="enq-buyer-name" class="form-input" placeholder="Your Name *" required style="padding: 8px 12px; font-size: 0.8rem;" />
+                <input type="text" id="enq-buyer-name" class="form-input" placeholder="Your Name *" value="${(state.buyerUser && state.buyerUser.name) ? state.buyerUser.name : ''}" required style="padding: 8px 12px; font-size: 0.8rem;" />
               </div>
               <div class="form-group" style="margin-bottom: 8px;">
-                <input type="tel" id="enq-buyer-phone" class="form-input" placeholder="Mobile Phone Number *" required style="padding: 8px 12px; font-size: 0.8rem;" />
+                <input type="tel" id="enq-buyer-phone" class="form-input" placeholder="Mobile Phone Number *" value="${(state.buyerUser && state.buyerUser.phone) ? state.buyerUser.phone : ''}" required style="padding: 8px 12px; font-size: 0.8rem;" />
+              </div>
+              <div class="form-group" style="margin-bottom: 8px;">
+                <input type="text" id="enq-buyer-msg" class="form-input" placeholder="Message / Test drive preference (optional)" style="padding: 8px 12px; font-size: 0.8rem;" />
               </div>
               <button type="submit" class="btn-portal-primary" id="btn-submit-public-enq" style="width: 100%; padding: 10px; font-size: 0.82rem;">
                 <span>Send Enquiry to Dealer</span> →
@@ -631,9 +909,10 @@ async function openVehicleDetailModal(carId) {
       const submitBtn = document.getElementById('btn-submit-public-enq');
       if (submitBtn) submitBtn.disabled = true;
 
-      const buyerName = document.getElementById('enq-buyer-name').value.trim();
-      const buyerPhone = document.getElementById('enq-buyer-phone').value.trim();
-      const message = document.getElementById('enq-buyer-msg').value.trim();
+      const buyerName = document.getElementById('enq-buyer-name')?.value.trim() || '';
+      const buyerPhone = document.getElementById('enq-buyer-phone')?.value.trim() || '';
+      const message = document.getElementById('enq-buyer-msg')?.value.trim() || '';
+      const buyerEmail = (state.buyerUser && state.buyerUser.email) ? state.buyerUser.email : '';
 
       try {
         const res = await fetch(`${API_BASE}/api/public/enquire`, {
@@ -643,6 +922,7 @@ async function openVehicleDetailModal(carId) {
             vehicle_id: v.id,
             buyer_name: buyerName,
             buyer_phone: buyerPhone,
+            buyer_email: buyerEmail,
             message: message
           })
         });
@@ -705,6 +985,9 @@ function updateWishlistUI() {
   const badge = document.getElementById('wishlist-count-badge');
   if (badge) badge.textContent = state.wishlist.length;
 
+  const deskWish = document.getElementById('desk-wishlist-badge');
+  if (deskWish) deskWish.textContent = state.wishlist.length;
+
   const mobWish = document.getElementById('mob-wishlist-badge');
   if (mobWish) {
     mobWish.textContent = state.wishlist.length;
@@ -712,37 +995,134 @@ function updateWishlistUI() {
   }
 }
 
+function switchBuyerTab(tabName) {
+  const exploreSec = document.getElementById('buyer-tab-explore');
+  const searchSec = document.getElementById('buyer-tab-search');
+  const inspSec = document.getElementById('buyer-tab-inspection');
+
+  state.activeTab = tabName || 'explore';
+
+  // Reset all nav highlights
+  document.querySelectorAll('.mobile-nav-item, .desktop-tab-btn').forEach((el) => el.classList.remove('active'));
+
+  if (exploreSec) exploreSec.style.display = 'none';
+  if (searchSec) searchSec.style.display = 'none';
+  if (inspSec) inspSec.style.display = 'none';
+
+  if (tabName === 'search') {
+    state.filters.onlyWishlist = false;
+    if (searchSec) searchSec.style.display = 'block';
+    document.getElementById('mob-nav-search')?.classList.add('active');
+    document.getElementById('desk-nav-search')?.classList.add('active');
+    const dedInp = document.getElementById('dedicated-search-input');
+    if (dedInp) {
+      dedInp.value = state.filters.query || '';
+      const dedClear = document.getElementById('btn-clear-dedicated-search');
+      if (dedClear) dedClear.style.display = dedInp.value.length > 0 ? 'flex' : 'none';
+      setTimeout(() => dedInp.focus(), 60);
+    }
+    renderSearchTabGrid();
+    window.scrollTo(0, 0);
+  } else if (tabName === 'inspection') {
+    state.filters.onlyWishlist = false;
+    if (inspSec) inspSec.style.display = 'block';
+    document.getElementById('mob-nav-inspection')?.classList.add('active');
+    document.getElementById('desk-nav-inspection')?.classList.add('active');
+    window.scrollTo(0, 0);
+  } else if (tabName === 'wishlist') {
+    state.filters.onlyWishlist = true;
+    if (exploreSec) exploreSec.style.display = 'block';
+    document.getElementById('mob-nav-wishlist')?.classList.add('active');
+    document.getElementById('desk-nav-wishlist')?.classList.add('active');
+    renderCarsGrid();
+    document.getElementById('inventory')?.scrollIntoView({ behavior: 'smooth' });
+  } else {
+    // 'explore'
+    state.activeTab = 'explore';
+    state.filters.onlyWishlist = false;
+    if (exploreSec) exploreSec.style.display = 'block';
+    document.getElementById('mob-nav-cars')?.classList.add('active');
+    document.getElementById('desk-nav-cars')?.classList.add('active');
+    renderCarsGrid();
+    window.scrollTo(0, 0);
+  }
+}
+window.switchBuyerTab = switchBuyerTab;
+
 // -------------------------------------------------------------
 // GLOBAL EVENTS
 // -------------------------------------------------------------
+let buyerEventsAttached = false;
 function attachGlobalEvents() {
-  // Real-time Search Synchronization (Desktop Hero Search & Mobile Search Bar)
+  if (buyerEventsAttached) return;
+  buyerEventsAttached = true;
+  // Real-time Search Synchronization (Desktop Hero Search, Mobile Strip & Dedicated Search Tab)
   const mobSearchInput = document.getElementById('mob-search-input');
   const mobSearchClear = document.getElementById('btn-clear-mob-search');
   const heroSearchInput = document.getElementById('hero-search-input');
+  const dedSearchInput = document.getElementById('dedicated-search-input');
+  const dedSearchClear = document.getElementById('btn-clear-dedicated-search');
 
   function handleLiveSearch(queryText) {
     state.filters.query = queryText.trim();
     if (mobSearchClear) {
       mobSearchClear.style.display = queryText.length > 0 ? 'flex' : 'none';
     }
+    if (dedSearchClear) {
+      dedSearchClear.style.display = queryText.length > 0 ? 'flex' : 'none';
+    }
     renderCarsGrid();
   }
 
+  // Clicking/focusing mobile search strip opens dedicated Search Tab
+  mobSearchInput?.addEventListener('focus', () => {
+    if (state.activeTab !== 'search') {
+      switchBuyerTab('search');
+    }
+  });
+
   mobSearchInput?.addEventListener('input', (e) => {
     if (heroSearchInput) heroSearchInput.value = e.target.value;
+    if (dedSearchInput) dedSearchInput.value = e.target.value;
     handleLiveSearch(e.target.value);
   });
 
   mobSearchClear?.addEventListener('click', () => {
     if (mobSearchInput) mobSearchInput.value = '';
     if (heroSearchInput) heroSearchInput.value = '';
+    if (dedSearchInput) dedSearchInput.value = '';
     handleLiveSearch('');
-    mobSearchInput?.focus();
+  });
+
+  dedSearchInput?.addEventListener('input', (e) => {
+    if (mobSearchInput) mobSearchInput.value = e.target.value;
+    if (heroSearchInput) heroSearchInput.value = e.target.value;
+    handleLiveSearch(e.target.value);
+  });
+
+  dedSearchClear?.addEventListener('click', () => {
+    if (dedSearchInput) dedSearchInput.value = '';
+    if (mobSearchInput) mobSearchInput.value = '';
+    if (heroSearchInput) heroSearchInput.value = '';
+    handleLiveSearch('');
+    dedSearchInput?.focus();
+  });
+
+  document.getElementById('btn-search-tab-back')?.addEventListener('click', () => {
+    switchBuyerTab('explore');
+  });
+
+  document.getElementById('search-car-dropdown')?.addEventListener('change', () => {
+    renderSearchTabGrid();
+  });
+
+  document.getElementById('search-fuel-dropdown')?.addEventListener('change', () => {
+    renderSearchTabGrid();
   });
 
   heroSearchInput?.addEventListener('input', (e) => {
     if (mobSearchInput) mobSearchInput.value = e.target.value;
+    if (dedSearchInput) dedSearchInput.value = e.target.value;
     handleLiveSearch(e.target.value);
   });
 
@@ -828,8 +1208,11 @@ function attachGlobalEvents() {
         state.filters.fuel = 'Electric';
       } else if (filterType === 'suv') {
         state.filters.category = 'suv';
+      } else if (filterType === 'sedan') {
+        state.filters.category = 'sedan';
       }
 
+      updateActiveFiltersBadge();
       renderCarsGrid();
     });
   });
@@ -865,28 +1248,18 @@ function attachGlobalEvents() {
     });
   });
 
-  // Mobile Bottom Navigation Bar Events
-  document.getElementById('mob-nav-cars')?.addEventListener('click', () => {
-    state.filters.onlyWishlist = false;
-    document.querySelectorAll('.mobile-nav-item').forEach((el) => el.classList.remove('active'));
-    document.getElementById('mob-nav-cars')?.classList.add('active');
-    document.getElementById('inventory')?.scrollIntoView({ behavior: 'smooth' });
-    renderCarsGrid();
-  });
+  // Mobile Bottom Navigation Bar & Desktop Sub-Tabs Events
+  document.getElementById('mob-nav-cars')?.addEventListener('click', () => switchBuyerTab('explore'));
+  document.getElementById('desk-nav-cars')?.addEventListener('click', () => switchBuyerTab('explore'));
 
-  document.getElementById('mob-nav-search')?.addEventListener('click', () => {
-    document.querySelectorAll('.mobile-nav-item').forEach((el) => el.classList.remove('active'));
-    document.getElementById('mob-nav-search')?.classList.add('active');
-    const mobInp = document.getElementById('mob-search-input');
-    const heroInp = document.getElementById('hero-search-input');
-    if (mobInp && window.innerWidth <= 768) {
-      mobInp.focus();
-      mobInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } else if (heroInp) {
-      heroInp.focus();
-      heroInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  });
+  document.getElementById('mob-nav-search')?.addEventListener('click', () => switchBuyerTab('search'));
+  document.getElementById('desk-nav-search')?.addEventListener('click', () => switchBuyerTab('search'));
+  document.getElementById('btn-hero-open-search')?.addEventListener('click', () => switchBuyerTab('search'));
+
+  document.getElementById('mob-nav-inspection')?.addEventListener('click', () => switchBuyerTab('inspection'));
+  document.getElementById('desk-nav-inspection')?.addEventListener('click', () => switchBuyerTab('inspection'));
+
+  document.getElementById('btn-inspection-browse-cars')?.addEventListener('click', () => switchBuyerTab('explore'));
 
   document.getElementById('mob-nav-compare')?.addEventListener('click', () => {
     if (state.compareList.length > 0) {
@@ -897,31 +1270,792 @@ function attachGlobalEvents() {
     }
   });
 
-  document.getElementById('mob-nav-wishlist')?.addEventListener('click', () => {
-    state.filters.onlyWishlist = !state.filters.onlyWishlist;
-    document.querySelectorAll('.mobile-nav-item').forEach((el) => el.classList.remove('active'));
-    if (state.filters.onlyWishlist) {
-      document.getElementById('mob-nav-wishlist')?.classList.add('active');
+  const toggleWishlistTab = () => {
+    if (state.activeTab === 'wishlist') {
+      switchBuyerTab('explore');
     } else {
-      document.getElementById('mob-nav-cars')?.classList.add('active');
+      switchBuyerTab('wishlist');
     }
-    document.getElementById('inventory')?.scrollIntoView({ behavior: 'smooth' });
-    renderCarsGrid();
+  };
+  document.getElementById('mob-nav-wishlist')?.addEventListener('click', toggleWishlistTab);
+  document.getElementById('desk-nav-wishlist')?.addEventListener('click', toggleWishlistTab);
+}
+
+function formatBudgetVal(val) {
+  val = Number(val);
+  if (val >= 10000000) return `₹ ${(val / 10000000).toFixed(2)} Cr`;
+  if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} Lakh`;
+  return `₹ ${val.toLocaleString('en-IN')}`;
+}
+
+function updateActiveFiltersBadge() {
+  let count = 0;
+  if (state.filters.maxPrice < 10000000 || state.filters.minPrice > 0) count++;
+  if (state.filters.brands.length > 0) count += state.filters.brands.length;
+  if (state.filters.categories.length > 0) count += state.filters.categories.length;
+  if (state.filters.years.length > 0) count += state.filters.years.length;
+  if (state.filters.assurances.length > 0) count += state.filters.assurances.length;
+  if (state.filters.kmRanges.length > 0) count += state.filters.kmRanges.length;
+  if (state.filters.fuels.length > 0) count += state.filters.fuels.length;
+  if (state.filters.bodyTypes.length > 0) count += state.filters.bodyTypes.length;
+  if (state.filters.transmissions.length > 0) count += state.filters.transmissions.length;
+  if (state.filters.colors.length > 0) count += state.filters.colors.length;
+  if (state.filters.features.length > 0) count += state.filters.features.length;
+  if (state.filters.seats.length > 0) count += state.filters.seats.length;
+  if (state.filters.owners.length > 0) count += state.filters.owners.length;
+  if (state.filters.rtos.length > 0) count += state.filters.rtos.length;
+  if (state.filters.safeties.length > 0) count += state.filters.safeties.length;
+  if (state.filters.discounts.length > 0) count += state.filters.discounts.length;
+
+  const headerBadge = document.getElementById('filters-active-count');
+  const mobBadge = document.getElementById('mobile-filter-badge');
+  const triggerBtn = document.getElementById('btn-open-filters');
+
+  if (count > 0) {
+    if (headerBadge) { headerBadge.textContent = count; headerBadge.style.display = 'inline-block'; }
+    if (mobBadge) { mobBadge.textContent = count; mobBadge.style.display = 'inline-block'; }
+    if (triggerBtn) triggerBtn.classList.add('has-active');
+  } else {
+    if (headerBadge) headerBadge.style.display = 'none';
+    if (mobBadge) mobBadge.style.display = 'none';
+    if (triggerBtn) triggerBtn.classList.remove('has-active');
+  }
+
+  const applyBtn = document.getElementById('btn-apply-filters-mobile');
+  if (applyBtn) {
+    const totalMatching = getFilteredVehicles().length;
+    applyBtn.textContent = `Show ${totalMatching} Cars`;
+  }
+}
+
+let marketplaceFiltersInitialized = false;
+
+function populateDynamicFilterOptions() {
+  const brandsList = document.getElementById('filter-brands-list');
+  if (brandsList && state.vehicles && state.vehicles.length > 0) {
+    const counts = {};
+    state.vehicles.forEach((v) => {
+      if (!v.brand) return;
+      counts[v.brand] = (counts[v.brand] || 0) + 1;
+    });
+    const sortedBrands = Object.keys(counts).sort((a, b) => a.localeCompare(b));
+    brandsList.innerHTML = sortedBrands.map((brand) => {
+      const isChecked = state.filters.brands.includes(brand) ? 'checked' : '';
+      return `<label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="${brand}" ${isChecked}><span>${brand}</span><span class="count">(${counts[brand]})</span></label>`;
+    }).join('');
+
+    // Re-bind checkbox change listeners for newly generated brand items
+    brandsList.querySelectorAll('input[type="checkbox"]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        state.filters.brands = Array.from(document.querySelectorAll('input[name="filter-brand"]:checked')).map(el => el.value);
+        updateActiveFiltersBadge();
+        renderCarsGrid();
+      });
+    });
+  }
+}
+
+function initMarketplaceFilters() {
+  populateDynamicFilterOptions();
+  if (marketplaceFiltersInitialized) return;
+  marketplaceFiltersInitialized = true;
+  // 1. Accordion click toggling
+  document.querySelectorAll('.filter-accordion-header').forEach((hdr) => {
+    hdr.addEventListener('click', () => {
+      const targetId = hdr.getAttribute('data-toggle');
+      const body = document.getElementById(targetId);
+      if (body) {
+        const isOpen = body.classList.contains('open');
+        body.classList.toggle('open', !isOpen);
+        hdr.classList.toggle('active', !isOpen);
+      }
+    });
   });
+
+  // 2. Budget slider
+  const slider = document.getElementById('filter-budget-slider');
+  const maxValLabel = document.getElementById('budget-max-val');
+  if (slider) {
+    slider.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.filters.maxPrice = val;
+      if (maxValLabel) maxValLabel.textContent = formatBudgetVal(val);
+      document.querySelectorAll('.budget-pill').forEach(p => p.classList.remove('active'));
+      updateActiveFiltersBadge();
+      renderCarsGrid();
+    });
+  }
+
+  // 3. Quick budget pills
+  document.querySelectorAll('.budget-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      document.querySelectorAll('.budget-pill').forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+      const min = Number(pill.getAttribute('data-min') || 0);
+      const max = Number(pill.getAttribute('data-max') || 10000000);
+      state.filters.minPrice = min;
+      state.filters.maxPrice = max;
+      if (slider) slider.value = max;
+      if (maxValLabel) maxValLabel.textContent = formatBudgetVal(max);
+      const minLabel = document.getElementById('budget-min-val');
+      if (minLabel) minLabel.textContent = formatBudgetVal(min);
+      updateActiveFiltersBadge();
+      renderCarsGrid();
+    });
+  });
+
+  // 4. Brand search filter
+  const brandSearch = document.getElementById('filter-brand-search');
+  if (brandSearch) {
+    brandSearch.addEventListener('input', (e) => {
+      const q = e.target.value.toLowerCase().trim();
+      document.querySelectorAll('#filter-brands-list .filter-checkbox-item').forEach((item) => {
+        const txt = item.textContent.toLowerCase();
+        item.style.display = txt.includes(q) ? 'flex' : 'none';
+      });
+    });
+  }
+
+  // 5. Checkbox filters change event
+  const filterInputs = document.querySelectorAll('.filters-sidebar input[type="checkbox"]');
+  filterInputs.forEach((chk) => {
+    chk.addEventListener('change', () => {
+      const collect = (name) => Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map(el => el.value);
+
+      state.filters.brands = collect('filter-brand');
+      state.filters.categories = collect('filter-cat');
+      state.filters.years = collect('filter-year');
+      state.filters.assurances = collect('filter-assurance');
+      state.filters.kmRanges = collect('filter-km');
+      state.filters.fuels = collect('filter-fuel');
+      state.filters.bodyTypes = collect('filter-body');
+      state.filters.transmissions = collect('filter-transmission');
+      state.filters.colors = collect('filter-color');
+      state.filters.features = collect('filter-feat');
+      state.filters.seats = collect('filter-seats');
+      state.filters.owners = collect('filter-owner');
+      state.filters.rtos = collect('filter-rto');
+      state.filters.safeties = collect('filter-safety');
+      state.filters.discounts = collect('filter-discount');
+
+      updateActiveFiltersBadge();
+      renderCarsGrid();
+    });
+  });
+
+  // 6. Reset / Clear All button
+  document.getElementById('btn-reset-filters')?.addEventListener('click', () => {
+    resetAllFilters();
+  });
+
+  // 7. Mobile Drawer Open / Close
+  const sidebar = document.getElementById('marketplace-filters-sidebar');
+  const backdrop = document.getElementById('filters-backdrop');
+
+  const openDrawer = () => {
+    sidebar?.classList.add('drawer-open');
+    backdrop?.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    updateActiveFiltersBadge();
+  };
+
+  const closeDrawer = () => {
+    sidebar?.classList.remove('drawer-open');
+    backdrop?.classList.remove('open');
+    document.body.style.overflow = '';
+  };
+
+  document.getElementById('btn-open-filters')?.addEventListener('click', openDrawer);
+  document.getElementById('btn-close-filters-mobile')?.addEventListener('click', closeDrawer);
+  document.getElementById('btn-apply-filters-mobile')?.addEventListener('click', closeDrawer);
+  backdrop?.addEventListener('click', closeDrawer);
 }
 
 function renderMarketplaceApp() {
+  populateDynamicFilterOptions();
   renderCarsGrid();
   renderShowrooms();
   updateWishlistUI();
   updateCompareDrawer();
+  updateActiveFiltersBadge();
+}
+
+function renderBuyerAuthGate() {
+  const loginScreen = document.getElementById('buyer-login-screen');
+  const marketplaceMain = document.getElementById('marketplace-view');
+  const desktopTabs = document.querySelector('#view-buyer .desktop-buyer-tabs, body.buyer-page .desktop-buyer-tabs');
+  const mobileDock = document.querySelector('#view-buyer .mobile-bottom-nav, body.buyer-page .mobile-bottom-nav');
+  const headerLogout = document.querySelector('#view-buyer .btn-header-logout, body.buyer-page .btn-header-logout');
+
+  let savedUser = null;
+  try {
+    savedUser = JSON.parse(localStorage.getItem('carzoo_buyer_user') || 'null');
+  } catch (e) {}
+  state.buyerUser = savedUser;
+
+  const isLoggedIn = !!(savedUser && savedUser.name && savedUser.phone && savedUser.email);
+
+  if (isLoggedIn) {
+    if (loginScreen) loginScreen.style.display = 'none';
+    if (marketplaceMain) marketplaceMain.style.display = 'block';
+    if (desktopTabs) desktopTabs.style.display = '';
+    if (mobileDock) mobileDock.style.display = '';
+    if (headerLogout) headerLogout.style.display = '';
+  } else {
+    resetBuyerAuthUI();
+    if (loginScreen) loginScreen.style.display = 'flex';
+    if (marketplaceMain) marketplaceMain.style.display = 'none';
+    if (desktopTabs) desktopTabs.style.display = 'none';
+    if (mobileDock) mobileDock.style.display = 'none';
+    if (headerLogout) headerLogout.style.display = 'none';
+  }
+  return isLoggedIn;
+}
+
+let buyerLoginWired = false;
+
+function resetBuyerAuthUI() {
+  clearBuyerAuthFeedback();
+  const pwLogin = document.getElementById('buyer-signin-password');
+  const pwSignup = document.getElementById('buyer-signup-password');
+  if (pwLogin) {
+    pwLogin.value = '';
+    pwLogin.type = 'password';
+  }
+  if (pwSignup) {
+    pwSignup.value = '';
+    pwSignup.type = 'password';
+  }
+  const loginBtn = document.getElementById('btn-buyer-login-submit');
+  if (loginBtn) {
+    loginBtn.disabled = false;
+    loginBtn.innerHTML = '<span>Login to Marketplace</span><span>→</span>';
+  }
+  const signupBtn = document.getElementById('btn-buyer-signup-submit');
+  if (signupBtn) {
+    signupBtn.disabled = false;
+    signupBtn.innerHTML = '<span>Create Account &amp; Continue</span><span>→</span>';
+  }
+  switchBuyerAuthMode('login', false);
+}
+
+function showBuyerAuthFeedback(message, type = 'error') {
+  const el = document.getElementById('buyer-auth-feedback');
+  if (!el) return;
+  el.textContent = message;
+  el.className = `buyer-auth-feedback ${type === 'info' ? 'info' : 'error'}`;
+}
+
+function clearBuyerAuthFeedback() {
+  const el = document.getElementById('buyer-auth-feedback');
+  if (!el) return;
+  el.textContent = '';
+  el.className = 'buyer-auth-feedback';
+}
+
+function switchBuyerAuthMode(mode = 'login', keepFeedback = false) {
+  const isSignup = mode === 'signup';
+  const tabLogin = document.getElementById('tab-buyer-login');
+  const tabSignup = document.getElementById('tab-buyer-signup');
+  const loginForm = document.getElementById('buyer-login-form');
+  const signupForm = document.getElementById('buyer-signup-form');
+  const titleEl = document.getElementById('buyer-auth-title');
+  const subEl = document.getElementById('buyer-auth-sub');
+
+  if (tabLogin) {
+    tabLogin.classList.toggle('active', !isSignup);
+    tabLogin.setAttribute('aria-selected', String(!isSignup));
+  }
+  if (tabSignup) {
+    tabSignup.classList.toggle('active', isSignup);
+    tabSignup.setAttribute('aria-selected', String(isSignup));
+  }
+  if (loginForm) loginForm.style.display = isSignup ? 'none' : 'flex';
+  if (signupForm) signupForm.style.display = isSignup ? 'flex' : 'none';
+  if (titleEl) titleEl.textContent = isSignup ? 'Buyer Sign Up' : 'Buyer Login';
+  if (subEl) {
+    subEl.textContent = isSignup
+      ? 'Create your buyer account once — your details will be saved for faster logins.'
+      : 'Welcome back! Log in with your saved phone number or email to continue.';
+  }
+  if (!keepFeedback) clearBuyerAuthFeedback();
+}
+
+function normalizePhoneDigits(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  return d.length > 10 ? d.slice(-10) : d;
+}
+
+async function fetchAuthJSON(url, payload, timeoutMs = 5500) {
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  } finally {
+    clearTimeout(tid);
+  }
+}
+
+function getCachedBuyerAccounts() {
+  try {
+    const raw = localStorage.getItem('carzoo_buyer_accounts');
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveCachedBuyerAccount(buyer, password = '') {
+  try {
+    const accounts = getCachedBuyerAccounts();
+    const normPhone = normalizePhoneDigits(buyer.phone);
+    const normEmail = (buyer.email || '').trim().toLowerCase();
+    const idx = accounts.findIndex((a) =>
+      (normPhone && normalizePhoneDigits(a.phone) === normPhone) ||
+      (normEmail && (a.email || '').trim().toLowerCase() === normEmail)
+    );
+    const entry = {
+      id: buyer.id,
+      name: buyer.name,
+      phone: buyer.phone,
+      email: buyer.email,
+      password: password || (idx >= 0 ? accounts[idx].password : '')
+    };
+    if (idx >= 0) accounts[idx] = entry;
+    else accounts.push(entry);
+    localStorage.setItem('carzoo_buyer_accounts', JSON.stringify(accounts));
+  } catch (err) {}
+}
+
+function completeBuyerAuthSuccess(buyerProfile) {
+  state.buyerUser = buyerProfile;
+  try {
+    localStorage.setItem('carzoo_buyer_user', JSON.stringify(buyerProfile));
+  } catch (err) {}
+  clearBuyerAuthFeedback();
+  renderBuyerAuthGate();
+  loadMarketplaceData();
+  window.scrollTo(0, 0);
+}
+
+function wireBuyerLoginForm() {
+  if (buyerLoginWired) return;
+  const loginForm = document.getElementById('buyer-login-form');
+  const signupForm = document.getElementById('buyer-signup-form');
+  if (!loginForm && !signupForm) return;
+  buyerLoginWired = true;
+
+  document.getElementById('tab-buyer-login')?.addEventListener('click', () => {
+    switchBuyerAuthMode('login');
+    document.getElementById('buyer-signin-identifier')?.focus();
+  });
+  document.getElementById('tab-buyer-signup')?.addEventListener('click', () => {
+    switchBuyerAuthMode('signup');
+    document.getElementById('buyer-signup-name')?.focus();
+  });
+  document.getElementById('btn-go-buyer-signup')?.addEventListener('click', () => {
+    switchBuyerAuthMode('signup');
+    document.getElementById('buyer-signup-name')?.focus();
+  });
+  document.getElementById('btn-go-buyer-login')?.addEventListener('click', () => {
+    switchBuyerAuthMode('login');
+    document.getElementById('buyer-signin-identifier')?.focus();
+  });
+
+  document.querySelectorAll('.btn-toggle-password').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-target');
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      btn.style.color = show ? '#163459' : '#64748B';
+    });
+  });
+
+  switchBuyerAuthMode('login');
+
+  if (loginForm) {
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearBuyerAuthFeedback();
+
+      const idEl = document.getElementById('buyer-signin-identifier');
+      const pwEl = document.getElementById('buyer-signin-password');
+      const identifier = (idEl?.value || '').trim();
+      const password = (pwEl?.value || '').trim();
+      const btn = document.getElementById('btn-buyer-login-submit');
+
+      if (!identifier) {
+        showBuyerAuthFeedback('Please enter your registered Phone Number or Email.');
+        idEl?.focus();
+        return;
+      }
+      if (!identifier.includes('@') && normalizePhoneDigits(identifier).length < 10) {
+        showBuyerAuthFeedback('Please enter a valid 10-digit Phone Number or Email address.');
+        idEl?.focus();
+        return;
+      }
+      if (password.length < 4) {
+        showBuyerAuthFeedback('Please enter your password (at least 4 characters).');
+        pwEl?.focus();
+        return;
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>Logging in...</span>';
+      }
+
+      let buyerProfile = null;
+      let handledError = false;
+
+      try {
+        const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/login`, { identifier, password });
+        if (res.ok && data && data.buyer) {
+          buyerProfile = data.buyer;
+          saveCachedBuyerAccount(buyerProfile, password);
+        } else {
+          handledError = true;
+          if (res.status === 404 || data.code === 'NOT_FOUND') {
+            if (identifier.includes('@')) {
+              const emailIn = document.getElementById('buyer-signup-email');
+              if (emailIn) emailIn.value = identifier;
+            } else {
+              const phoneIn = document.getElementById('buyer-signup-phone');
+              if (phoneIn) phoneIn.value = identifier;
+            }
+            switchBuyerAuthMode('signup', true);
+            showBuyerAuthFeedback('No buyer account found for those details. Please sign up once to save your info.', 'info');
+            document.getElementById('buyer-signup-name')?.focus();
+          } else {
+            showBuyerAuthFeedback(data.error || 'Incorrect phone/email or password. Please try again.');
+            pwEl?.focus();
+          }
+        }
+      } catch (err) {
+        const normDigits = normalizePhoneDigits(identifier);
+        const normEmail = identifier.toLowerCase();
+        const cached = getCachedBuyerAccounts().find((a) =>
+          (normDigits && normalizePhoneDigits(a.phone) === normDigits) ||
+          (a.email && a.email.trim().toLowerCase() === normEmail)
+        );
+        if (cached && (!cached.password || cached.password === password)) {
+          buyerProfile = { id: cached.id, name: cached.name, phone: cached.phone, email: cached.email };
+        } else if (cached) {
+          handledError = true;
+          showBuyerAuthFeedback('Incorrect password for this account.');
+          pwEl?.focus();
+        } else {
+          handledError = true;
+          switchBuyerAuthMode('signup', true);
+          showBuyerAuthFeedback('No saved account found offline. Please sign up first.', 'info');
+          document.getElementById('buyer-signup-name')?.focus();
+        }
+      }
+
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Login to Marketplace</span><span>→</span>';
+      }
+
+      if (buyerProfile && !handledError) {
+        completeBuyerAuthSuccess(buyerProfile);
+      }
+    });
+  }
+
+  if (signupForm) {
+    signupForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearBuyerAuthFeedback();
+
+      const nameEl = document.getElementById('buyer-signup-name');
+      const phoneEl = document.getElementById('buyer-signup-phone');
+      const emailEl = document.getElementById('buyer-signup-email');
+      const pwEl = document.getElementById('buyer-signup-password');
+
+      const name = (nameEl?.value || '').trim();
+      const phone = (phoneEl?.value || '').trim();
+      const email = (emailEl?.value || '').trim();
+      const password = (pwEl?.value || '').trim();
+      const btn = document.getElementById('btn-buyer-signup-submit');
+
+      const digits = normalizePhoneDigits(phone);
+      if (!name) {
+        showBuyerAuthFeedback('Please enter your Full Name.');
+        nameEl?.focus();
+        return;
+      }
+      if (digits.length < 10) {
+        showBuyerAuthFeedback('Please enter a valid 10-digit Phone Number.');
+        phoneEl?.focus();
+        return;
+      }
+      if (!email.includes('@') || !email.split('@')[1].includes('.')) {
+        showBuyerAuthFeedback('Please enter a valid Email Address.');
+        emailEl?.focus();
+        return;
+      }
+      if (password.length < 4) {
+        showBuyerAuthFeedback('Please create a password with at least 4 characters.');
+        pwEl?.focus();
+        return;
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>Creating account...</span>';
+      }
+
+      let buyerProfile = null;
+      let handledError = false;
+
+      try {
+        const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/signup`, { name, phone: digits, email, password });
+        if (res.ok && data && data.buyer) {
+          buyerProfile = data.buyer;
+          saveCachedBuyerAccount(buyerProfile, password);
+        } else {
+          handledError = true;
+          if (res.status === 409 || data.code === 'ALREADY_EXISTS') {
+            const idIn = document.getElementById('buyer-signin-identifier');
+            if (idIn) idIn.value = digits || email;
+            switchBuyerAuthMode('login', true);
+            showBuyerAuthFeedback('Account already exists! Please log in with your password.', 'info');
+            document.getElementById('buyer-signin-password')?.focus();
+          } else {
+            showBuyerAuthFeedback(data.error || 'Could not create account. Please check your details.');
+          }
+        }
+      } catch (err) {
+        const normEmail = email.toLowerCase();
+        const existing = getCachedBuyerAccounts().find((a) =>
+          normalizePhoneDigits(a.phone) === digits ||
+          (a.email && a.email.trim().toLowerCase() === normEmail)
+        );
+        if (existing) {
+          handledError = true;
+          const idIn = document.getElementById('buyer-signin-identifier');
+          if (idIn) idIn.value = digits || email;
+          switchBuyerAuthMode('login', true);
+          showBuyerAuthFeedback('Account already exists locally! Please log in with your password.', 'info');
+          document.getElementById('buyer-signin-password')?.focus();
+        } else {
+          buyerProfile = { id: `buy-${Date.now()}`, name, phone: digits, email: email.toLowerCase() };
+          saveCachedBuyerAccount(buyerProfile, password);
+        }
+      }
+
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Create Account &amp; Continue</span><span>→</span>';
+      }
+
+      if (buyerProfile && !handledError) {
+        completeBuyerAuthSuccess(buyerProfile);
+      }
+    });
+  }
+}
+
+const INSPECTION_TEAM_HUBS = [
+  {
+    id: 'hub-chennai',
+    initials: 'VN',
+    name: 'Vikram Narayanan',
+    role: 'EV & Chassis Specialist • Chennai',
+    exp: '8+ Yrs Experience (SAE Certified)',
+    audited: '940+ Cars Audited',
+    hubCity: 'Chennai',
+    phone: '+919840033445',
+    callLabel: 'Call Chennai Inspection Desk',
+    districts: ['Chennai', 'Chengalpattu', 'Kanchipuram', 'Tiruvallur', 'Vellore', 'Cuddalore']
+  },
+  {
+    id: 'hub-coimbatore',
+    initials: 'KS',
+    name: 'Karthik Subramanian',
+    role: 'West TN Diagnostic Engineer • Coimbatore',
+    exp: '10+ Yrs Experience (Ex-Bosch)',
+    audited: '1,210+ Cars Audited',
+    hubCity: 'Coimbatore',
+    phone: '+919842266778',
+    callLabel: 'Call Coimbatore Inspection Desk',
+    districts: ['Coimbatore', 'Tiruppur', 'Erode', 'Salem', 'Hosur']
+  },
+  {
+    id: 'hub-madurai',
+    initials: 'SK',
+    name: 'Senthil Kumar',
+    role: 'South & Central TN Lead • Madurai',
+    exp: '9+ Yrs Experience (SAE Certified)',
+    audited: '1,050+ Cars Audited',
+    hubCity: 'Madurai',
+    phone: '+919843088990',
+    callLabel: 'Call Madurai Inspection Desk',
+    districts: ['Madurai', 'Tiruchirappalli', 'Thanjavur', 'Dindigul', 'Tirunelveli', 'Thoothukudi', 'Kanyakumari']
+  },
+  {
+    id: 'hub-bengaluru',
+    initials: 'AK',
+    name: 'Arjun Kulkarni',
+    role: 'Chief Diagnostic Engineer • Bengaluru',
+    exp: '11+ Yrs Experience (Ex-Bosch)',
+    audited: '1,420+ Cars Audited',
+    hubCity: 'Bengaluru',
+    phone: '+919845012345',
+    callLabel: 'Call Bengaluru Inspection Desk',
+    districts: ['Bengaluru', 'Hosur']
+  },
+  {
+    id: 'hub-mumbai',
+    initials: 'RS',
+    name: 'Rohan Sawant',
+    role: 'Lead Luxury & ADAS Auditor • Mumbai',
+    exp: '9+ Yrs Experience (Ex-BMW Tech)',
+    audited: '1,180+ Cars Audited',
+    hubCity: 'Mumbai',
+    phone: '+919820054321',
+    callLabel: 'Call Mumbai Inspection Desk',
+    districts: ['Mumbai']
+  },
+  {
+    id: 'hub-hyderabad',
+    initials: 'AR',
+    name: 'Anirudh Reddy',
+    role: 'Metro Diagnostics Lead • Hyderabad',
+    exp: '8+ Yrs Experience (SAE Certified)',
+    audited: '890+ Cars Audited',
+    hubCity: 'Hyderabad',
+    phone: '+919849022110',
+    callLabel: 'Call Hyderabad Inspection Desk',
+    districts: ['Hyderabad', 'New Delhi']
+  }
+];
+
+function buildInspectorCardHTML(hub, isNearby = false) {
+  return `
+    <div class="inspector-card ${isNearby ? 'is-nearby' : ''}" data-hub-id="${hub.id}">
+      ${isNearby ? `
+        <div class="inspector-nearby-badge">
+          <svg class="cz-icon cz-icon-xs cz-icon-emerald" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span>Nearby You</span>
+        </div>
+      ` : ''}
+      <div class="inspector-card-top">
+        <div class="inspector-avatar">${hub.initials}</div>
+        <div>
+          <div class="inspector-name">${hub.name}</div>
+          <div class="inspector-role">${hub.role}</div>
+        </div>
+      </div>
+      <div class="inspector-meta">
+        <span>${hub.exp}</span>
+        <span>${hub.audited}</span>
+      </div>
+      <a href="tel:${hub.phone}" class="btn-inspector-call">
+        <svg class="cz-icon cz-icon-sm cz-icon-blue" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+        <span>${hub.callLabel}</span>
+      </a>
+    </div>
+  `;
+}
+
+function renderInspectionTeam() {
+  const container = document.getElementById('inspection-team-dynamic');
+  if (!container) return;
+
+  const dist = (state.selectedDistrict || 'All').trim();
+  if (!dist || dist === 'All') {
+    container.innerHTML = `
+      <div class="inspection-team-grid">
+        ${INSPECTION_TEAM_HUBS.map((h) => buildInspectorCardHTML(h, false)).join('')}
+      </div>
+    `;
+    return;
+  }
+
+  const nearbyHubs = INSPECTION_TEAM_HUBS.filter((h) => h.districts.includes(dist));
+  const otherHubs = INSPECTION_TEAM_HUBS.filter((h) => !h.districts.includes(dist));
+
+  // If no exact hub match, fallback cleanly to showing all teams
+  if (nearbyHubs.length === 0) {
+    container.innerHTML = `
+      <div class="inspection-team-grid">
+        ${INSPECTION_TEAM_HUBS.map((h) => buildInspectorCardHTML(h, false)).join('')}
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="inspection-section-label">
+      <span>Nearby Inspection Team</span>
+      <span class="inspection-section-pill nearby">${dist}</span>
+    </div>
+    <div class="inspection-team-grid">
+      ${nearbyHubs.map((h) => buildInspectorCardHTML(h, true)).join('')}
+    </div>
+
+    ${otherHubs.length > 0 ? `
+      <div class="inspection-section-label">
+        <span>Other Inspection Locations</span>
+        <span class="inspection-section-pill other">All Regions</span>
+      </div>
+      <div class="inspection-team-grid">
+        ${otherHubs.map((h) => buildInspectorCardHTML(h, false)).join('')}
+      </div>
+    ` : ''}
+  `;
+}
+
+let inspectionDistrictWired = false;
+function initInspectionDistrictSelector() {
+  const select = document.getElementById('buyer-district-select');
+  if (!select) return;
+
+  const saved = state.selectedDistrict || 'All';
+  if (Array.from(select.options).some((o) => o.value === saved)) {
+    select.value = saved;
+  }
+
+  if (!inspectionDistrictWired) {
+    inspectionDistrictWired = true;
+    select.addEventListener('change', (e) => {
+      state.selectedDistrict = e.target.value || 'All';
+      try {
+        localStorage.setItem('carzoo_buyer_district', state.selectedDistrict);
+      } catch (err) {}
+      renderInspectionTeam();
+    });
+  }
+  renderInspectionTeam();
 }
 
 function initBuyerApp() {
+  wireBuyerLoginForm();
   attachGlobalEvents();
-  loadMarketplaceData();
+  initMarketplaceFilters();
+  initInspectionDistrictSelector();
+  if (renderBuyerAuthGate()) {
+    loadMarketplaceData();
+  }
 }
 
+window.renderBuyerAuthGate = renderBuyerAuthGate;
+
+window.buyerState = state;
+window.renderCarsGrid = renderCarsGrid;
 window.renderMarketplaceApp = renderMarketplaceApp;
 window.loadMarketplaceData = loadMarketplaceData;
 window.initBuyerApp = initBuyerApp;

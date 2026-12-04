@@ -3,22 +3,59 @@ import sys
 import zipfile
 import struct
 import io
+import json
+import glob
+import tempfile
 import subprocess
 from PIL import Image
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BASE_APK = os.path.join(BASE_DIR, 'original_base.apk')
+VERSION_FILE = os.path.join(BASE_DIR, 'app_version.json')
 KEYSTORE = os.path.join(BASE_DIR, 'carzoo_release.keystore')
 ANDROID_BUILD_TOOLS = r"C:\Users\bluef\AppData\Local\Android\Sdk\build-tools\35.0.0"
+ANDROID_PLATFORM_JAR = r"C:\Users\bluef\AppData\Local\Android\Sdk\platforms\android-34\android.jar"
 ZIPALIGN = os.path.join(ANDROID_BUILD_TOOLS, "zipalign.exe")
 APKSIGNER = os.path.join(ANDROID_BUILD_TOOLS, "apksigner.bat")
+D8_TOOL = os.path.join(ANDROID_BUILD_TOOLS, "d8.bat")
 
 
-def patch_sdk_versions(b, target_sdk=34):
+def get_current_lan_ip():
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('8.8.8.8', 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return '10.214.25.198'
+
+
+def bump_app_version():
+    """Increment monotonic versionCode so Android updates installed CarZoo cleanly in-place or installs fresh."""
+    vcode = 2
+    if os.path.isfile(VERSION_FILE):
+        try:
+            with open(VERSION_FILE, 'r', encoding='utf-8') as f:
+                vcode = int(json.load(f).get('versionCode', 1)) + 1
+        except Exception:
+            vcode = 2
+    vname = f"2.0.{vcode}"
+    lan_ip = get_current_lan_ip()
+    data = {'versionCode': vcode, 'versionName': vname, 'packageId': 'com.autohub.marketplace', 'serverIp': lan_ip}
+    with open(VERSION_FILE, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2)
+    app_ver_js = os.path.join(BASE_DIR, 'static', 'js', 'app_version.js')
+    with open(app_ver_js, 'w', encoding='utf-8') as f:
+        f.write(f"window.CARZOO_APP_VERSION = {json.dumps(data)};\nwindow.CARZOO_SERVER_IP = {json.dumps(lan_ip)};\n")
+    return vcode, vname
+
+
+def patch_sdk_versions(b, target_sdk=34, version_code=2):
     """
-    Patches compileSdkVersion, platformBuildVersionCode, and targetSdkVersion
-    from 36 (Android 16 preview) down to 34 (Android 14 stable release).
-    Prevents INSTALL_PARSE_FAILED_BAD_MANIFEST on release Android phones.
+    Patches compileSdkVersion, platformBuildVersionCode, targetSdkVersion, and versionCode.
+    Ensures release compatibility and seamless in-place Android upgrades across all devices.
     """
     b = bytearray(b)
     sp_size = struct.unpack_from('<I', b, 12)[0]
@@ -47,11 +84,13 @@ def patch_sdk_versions(b, target_sdk=34):
                 name_s = strings[name_i] if name_i < len(strings) else f'res_{name_i}'
                 if name_s in ['targetSdkVersion', 'compileSdkVersion', 'platformBuildVersionCode', 'platformBuildVersionName']:
                     struct.pack_into('<I', b, entry_p + 16, target_sdk)
+                elif name_s == 'versionCode':
+                    struct.pack_into('<I', b, entry_p + 16, version_code)
         p += csize
     return bytes(b)
 
 
-def reconstruct_axml(axml_data, string_replacements=None):
+def reconstruct_axml(axml_data, string_replacements=None, version_code=2):
     """
     Reconstructs Android binary XML (AXML) with string replacements.
     Guarantees exact alignment and valid format.
@@ -113,14 +152,15 @@ def reconstruct_axml(axml_data, string_replacements=None):
     new_root_header = struct.pack('<II', 0x00080003, total_size)
     
     rebuilt = new_root_header + new_sp_chunk + rest_data
-    return patch_sdk_versions(rebuilt, target_sdk=34)
+    return patch_sdk_versions(rebuilt, target_sdk=34, version_code=version_code)
 
 
-def generate_resized_icons(icon_path):
+def generate_resized_icons(icon_path, logo_path=None):
     """
-    Generate launcher icon PNG bytes for all standard Android DPIs.
+    Generate launcher & adaptive foreground icon PNG bytes for all standard Android DPIs.
     """
     img = Image.open(icon_path).convert('RGBA')
+    logo = Image.open(logo_path).convert('RGBA') if (logo_path and os.path.isfile(logo_path)) else None
     dpis = {
         'mdpi': 48,
         'hdpi': 72,
@@ -128,37 +168,198 @@ def generate_resized_icons(icon_path):
         'xxhdpi': 144,
         'xxxhdpi': 192
     }
+    fg_dpis = {
+        'mdpi': 108,
+        'hdpi': 162,
+        'xhdpi': 216,
+        'xxhdpi': 324,
+        'xxxhdpi': 432
+    }
     results = {}
     for dpi, size in dpis.items():
         resized = img.resize((size, size), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
         resized.save(buf, format='PNG', optimize=True)
-        results[dpi] = buf.getvalue()
+        fg_size = fg_dpis[dpi]
+        fg_canvas = Image.new('RGBA', (fg_size, fg_size), (255, 255, 255, 255))
+        if logo is not None:
+            tw = round(fg_size * 0.62)
+            th = round(logo.height * (tw / logo.width))
+            fg_logo = logo.resize((tw, th), Image.Resampling.LANCZOS)
+            fg_canvas.paste(fg_logo, ((fg_size - tw) // 2, (fg_size - th) // 2), fg_logo)
+        else:
+            fg_resized = img.resize((fg_size, fg_size), Image.Resampling.LANCZOS)
+            fg_canvas.paste(fg_resized, (0, 0), fg_resized)
+        fg_buf = io.BytesIO()
+        fg_canvas.save(fg_buf, format='PNG', optimize=True)
+        results[dpi] = {'icon': buf.getvalue(), 'fg': fg_buf.getvalue()}
     return results
 
 
+def generate_splash_bytes(logo_path, orig_splash_bytes):
+    """Generate a crisp white splash PNG matching original splash dimensions with centered CarZoo logo."""
+    orig = Image.open(io.BytesIO(orig_splash_bytes))
+    w, h = orig.size
+    canvas = Image.new('RGB', (w, h), (255, 255, 255))
+    logo = Image.open(logo_path).convert('RGBA')
+    target_w = max(120, round(min(w, h) * 0.62))
+    target_h = round(logo.height * (target_w / logo.width))
+    resized = logo.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    canvas.paste(resized, ((w - target_w) // 2, (h - target_h) // 2), resized)
+    buf = io.BytesIO()
+    canvas.save(buf, format='PNG', optimize=True)
+    return buf.getvalue()
+
+
+def compile_main_activity_dex():
+    """
+    Compiles a native MainActivity extending BridgeActivity that registers an
+    AndroidX OnBackPressedCallback so system edge-swipes and back buttons route
+    to window.handleAppBack() instead of exiting the app immediately.
+    Returns raw bytes for classes6.dex.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        src_dir = os.path.join(tmp, 'src')
+        cls_dir = os.path.join(tmp, 'cls')
+        dex_dir = os.path.join(tmp, 'dex')
+        os.makedirs(cls_dir, exist_ok=True)
+        os.makedirs(dex_dir, exist_ok=True)
+
+        files = {
+            os.path.join(src_dir, 'androidx', 'activity', 'OnBackPressedCallback.java'): '''package androidx.activity;
+public abstract class OnBackPressedCallback {
+    public OnBackPressedCallback(boolean enabled) {}
+    public abstract void handleOnBackPressed();
+}
+''',
+            os.path.join(src_dir, 'androidx', 'activity', 'OnBackPressedDispatcher.java'): '''package androidx.activity;
+public final class OnBackPressedDispatcher {
+    public final void addCallback(OnBackPressedCallback callback) {}
+}
+''',
+            os.path.join(src_dir, 'androidx', 'activity', 'ComponentActivity.java'): '''package androidx.activity;
+public class ComponentActivity extends android.app.Activity {
+    public final OnBackPressedDispatcher getOnBackPressedDispatcher() { return null; }
+}
+''',
+            os.path.join(src_dir, 'com', 'getcapacitor', 'Bridge.java'): '''package com.getcapacitor;
+public class Bridge {
+    public android.webkit.WebView getWebView() { return null; }
+}
+''',
+            os.path.join(src_dir, 'com', 'getcapacitor', 'BridgeActivity.java'): '''package com.getcapacitor;
+public class BridgeActivity extends androidx.activity.ComponentActivity {
+    public Bridge getBridge() { return null; }
+}
+''',
+            os.path.join(src_dir, 'com', 'autohub', 'marketplace', 'MainActivity.java'): '''package com.autohub.marketplace;
+
+import android.os.Bundle;
+import android.webkit.ValueCallback;
+import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
+import com.getcapacitor.Bridge;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                Bridge br = getBridge();
+                WebView wv = (br != null) ? br.getWebView() : null;
+                if (wv == null) {
+                    finish();
+                    return;
+                }
+                wv.evaluateJavascript(
+                    "(function(){ try { return (window.handleAppBack && window.handleAppBack()) ? 'true' : 'false'; } catch(e) { return 'false'; } })()",
+                    new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            if (!"\\"true\\"".equals(value) && !"true".equals(value)) {
+                                MainActivity.this.finish();
+                            }
+                        }
+                    }
+                );
+            }
+        });
+    }
+}
+'''
+        }
+
+        java_paths = []
+        for path, content in files.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(content)
+            java_paths.append(path)
+
+        javac_cmd = [
+            'javac',
+            '--release', '17',
+            '-cp', ANDROID_PLATFORM_JAR,
+            '-d', cls_dir,
+            *java_paths
+        ]
+        res_jc = subprocess.run(javac_cmd, capture_output=True, text=True)
+        if res_jc.returncode != 0:
+            raise RuntimeError(f"javac failed:\n{res_jc.stderr}")
+
+        main_classes = glob.glob(os.path.join(cls_dir, 'com', 'autohub', 'marketplace', '*.class'))
+        if not main_classes:
+            raise RuntimeError("No compiled MainActivity classes found")
+
+        d8_cmd = [
+            D8_TOOL,
+            '--release',
+            '--min-api', '21',
+            '--lib', ANDROID_PLATFORM_JAR,
+            '--output', dex_dir,
+            *main_classes
+        ]
+        res_d8 = subprocess.run(d8_cmd, capture_output=True, text=True)
+        if res_d8.returncode != 0:
+            raise RuntimeError(f"d8 failed:\n{res_d8.stderr}")
+
+        dex_path = os.path.join(dex_dir, 'classes.dex')
+        with open(dex_path, 'rb') as f:
+            return f.read()
+
+
 def build_unified_carzoo_apk(target_apk_path):
+    vcode, vname = bump_app_version()
     print(f"\n=======================================================")
-    print(f" Packaging Unified CarZoo APK: {target_apk_path}")
+    print(f" Packaging Unified CarZoo APK v{vname} (code={vcode}): {target_apk_path}")
     print(f"=======================================================")
 
     icon_source = os.path.join(BASE_DIR, 'static', 'img', 'icon_buyer_512.png')
-    icons_by_dpi = generate_resized_icons(icon_source)
+    logo_source = os.path.join(BASE_DIR, 'static', 'img', 'carzoo_logo_2x.png')
+    icons_by_dpi = generate_resized_icons(icon_source, logo_source)
 
     with zipfile.ZipFile(BASE_APK, 'r') as base_z:
         base_namelist = set(base_z.namelist())
         overrides = {}
 
-        # 1. AndroidManifest.xml: targetSdk=34 (Android 14 Stable), release platform codename 'REL'
+        # 1. AndroidManifest.xml: targetSdk=34, codename 'REL', bumped versionCode/versionName
         orig_manifest = base_z.read('AndroidManifest.xml')
         manifest_replacements = {
-            '16': 'REL'  # Replace Android preview codename with release platform codename 'REL'
+            '16': 'REL',
+            '1.0': vname
         }
-        overrides['AndroidManifest.xml'] = reconstruct_axml(orig_manifest, manifest_replacements)
+        overrides['AndroidManifest.xml'] = reconstruct_axml(orig_manifest, manifest_replacements, version_code=vcode)
 
         # 2. resources.arsc: application label 'CarZoo' (Must be uncompressed!)
         orig_arsc = base_z.read('resources.arsc')
         overrides['resources.arsc'] = orig_arsc.replace(b'\x06\x06Dealer\x00', b'\x06\x06CarZoo\x00')
+
+        # 2.5 Native Android MainActivity DEX (routes back button & edge-swipe to handleAppBack)
+        print("Compiling native MainActivity back-navigation DEX (classes6.dex)...")
+        overrides['classes6.dex'] = compile_main_activity_dex()
 
         # 3. capacitor.config.json: Single unified CarZoo application configuration
         cap_cfg = '''{
@@ -177,12 +378,19 @@ def build_unified_carzoo_apk(target_apk_path):
 }'''
         overrides['assets/capacitor.config.json'] = cap_cfg.encode('utf-8')
 
-        # 4. Launcher Icons (all DPIs)
-        for dpi, icon_bytes in icons_by_dpi.items():
-            for suffix in ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']:
+        # 4. Launcher Icons (all DPIs) & Splash Screens
+        for dpi, dpi_data in icons_by_dpi.items():
+            for suffix in ['ic_launcher.png', 'ic_launcher_round.png']:
                 key = f'res/mipmap-{dpi}-v4/{suffix}'
                 if key in base_namelist:
-                    overrides[key] = icon_bytes
+                    overrides[key] = dpi_data['icon']
+            fg_key = f'res/mipmap-{dpi}-v4/ic_launcher_foreground.png'
+            if fg_key in base_namelist:
+                overrides[fg_key] = dpi_data['fg']
+
+        for entry_name in base_namelist:
+            if 'splash' in entry_name.lower() and entry_name.endswith('.png'):
+                overrides[entry_name] = generate_splash_bytes(logo_source, base_z.read(entry_name))
 
         # 5. Web Assets in assets/public/
         with open(os.path.join(BASE_DIR, 'index.html'), 'rb') as f:

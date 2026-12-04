@@ -14,7 +14,8 @@ if (typeof window.storedApi === 'undefined') {
   window.storedApi = localStorage.getItem('carzoo_api_url') || (window.CARZOO_API_BASE || '');
 }
 if (typeof window.API_BASE === 'undefined') {
-  window.API_BASE = window.storedApi || ((window.location.protocol === 'file:' || window.isAndroidApp) ? 'http://10.50.15.135:5000' : '');
+  const fallbackIp = window.CARZOO_SERVER_IP || '10.214.25.198';
+  window.API_BASE = window.storedApi || ((window.location.protocol === 'file:' || window.isAndroidApp) ? `http://${fallbackIp}:5000` : '');
 }
 var isAndroidApp = window.isAndroidApp;
 var storedApi = window.storedApi;
@@ -244,7 +245,7 @@ function renderLoginView(container) {
         </div>
         <h2 class="portal-login-title">Showroom Partner Login</h2>
         <p class="portal-login-sub">
-          Authorized console for pre-vetted second-hand car showrooms. Upload vehicle inventory, manage prices, and respond to direct buyer calls and WhatsApp leads.
+          Authorized console for pre-vetted second-hand car showrooms. Upload vehicle inventory, manage prices, and respond directly to buyer phone calls and leads.
         </p>
       </div>
 
@@ -378,10 +379,10 @@ function renderDashboard() {
 
     ${showroomState.isOffline ? `
       <!-- Server Offline Notice Banner -->
-      <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: var(--radius-md); padding: 10px 14px; margin-bottom: 14px; display: flex; align-items: center; gap: 10px;">
-        <span style="display: inline-flex; align-items: center;">${(window.CZIcons ? CZIcons.zap('cz-icon-gold') : '')}</span>
-        <span style="font-size: 0.78rem; color: #fde68a;">
-          <strong>Preview Demo Mode:</strong> Offline preview. To connect live backend, double-click <strong>run_server.bat</strong>.
+      <div style="background: #FEF3C7; border: 1px solid #F59E0B; border-radius: var(--radius-md); padding: 10px 14px; margin-bottom: 14px; display: flex; align-items: center; gap: 10px;">
+        <span style="display: inline-flex; align-items: center; flex-shrink: 0;">${(window.CZIcons ? CZIcons.zap('cz-icon-gold') : '')}</span>
+        <span style="font-size: 0.78rem; color: #92400E; line-height: 1.4;">
+          <strong>Preview Demo Mode:</strong> Offline preview. Live server sync activates automatically when connected.
         </span>
       </div>
     ` : ''}
@@ -412,7 +413,7 @@ function renderDashboard() {
         <span class="portal-tab-content">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} <span>Stock (${showroomState.inventory.length})</span></span>
       </button>
       <button class="portal-tab-btn ${showroomState.activeTab === 'add-car' ? 'active' : ''}" data-tab="add-car">
-        <span class="portal-tab-content">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '')} <span>+ Add Car</span></span>
+        <span class="portal-tab-content">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '')} <span>Add Car</span></span>
       </button>
       <button class="portal-tab-btn ${showroomState.activeTab === 'enquiries' ? 'active' : ''}" data-tab="enquiries">
         <span class="portal-tab-content">${(window.CZIcons ? CZIcons.inbox('cz-icon-sm') : '')} <span>Leads (${showroomState.enquiries.length})</span></span>
@@ -498,9 +499,6 @@ function renderTabInventory(container) {
           <h2 class="portal-inventory-title">Showroom Stock (${showroomState.inventory.length})</h2>
           <p class="portal-inventory-sub">Manage availability status, pricing, and live marketplace visibility.</p>
         </div>
-        <button class="btn-portal-primary btn-portal-add-top" onclick="showroomState.activeTab='add-car'; renderDashboard();">
-          <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.plus('cz-icon-sm') : '+')} Add New Vehicle</span>
-        </button>
       </div>
 
       <div class="portal-cars-grid">
@@ -934,7 +932,7 @@ async function submitNewCar() {
 }
 
 // -------------------------------------------------------------
-// TAB 3: CUSTOMER ENQUIRIES (1-CLICK CALL & WHATSAPP)
+// TAB 3: CUSTOMER ENQUIRIES (1-CLICK CALL)
 // -------------------------------------------------------------
 function renderTabEnquiries(container) {
   if (showroomState.enquiries.length === 0) {
@@ -952,13 +950,11 @@ function renderTabEnquiries(container) {
     <div class="enquiries-tab-wrap">
       <div style="margin-bottom: 18px;">
         <h2 style="font-family: var(--font-display); font-size: 1.4rem; color: #111827;">Buyer Enquiries (${showroomState.enquiries.length})</h2>
-        <p style="font-size: 0.82rem; color: var(--text-muted);">Respond to interested buyers immediately via direct phone call or WhatsApp.</p>
+        <p style="font-size: 0.82rem; color: var(--text-muted);">Respond to interested buyers immediately via direct phone call.</p>
       </div>
 
       <div class="enquiries-list">
         ${showroomState.enquiries.map((enq) => {
-          const cleanPhone = (enq.buyerPhone || '').replace(/\D/g, '');
-          const waUrl = `https://wa.me/91${cleanPhone.slice(-10)}?text=${encodeURIComponent(`Hello ${enq.buyerName}, thank you for inquiring about our ${enq.carTitle} on CarZoo (${showroomState.showroom.name}). How can I assist you with inspection or test drive details?`)}`;
           const telUrl = `tel:${enq.buyerPhone}`;
 
           return `
@@ -997,13 +993,10 @@ function renderTabEnquiries(container) {
                 "${enq.message || 'Customer requested vehicle inspection report and callback.'}"
               </div>
 
-              <!-- Direct Contact Buttons -->
+              <!-- Direct Contact Button -->
               <div class="enquiry-actions">
                 <a href="${telUrl}" class="btn-contact-action btn-call-buyer">
                   <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm') : '')} Call Buyer Now</span>
-                </a>
-                <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="btn-contact-action btn-wa-buyer">
-                  <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.whatsapp('cz-icon-sm cz-icon-emerald') : '')} WhatsApp Buyer</span>
                 </a>
               </div>
             </div>
@@ -1056,7 +1049,7 @@ function renderTabProfile(container) {
             Edit Showroom Profile & Contact Details
           </h2>
           <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">
-            These details are published across the buyer marketplace and used for incoming direct phone calls and WhatsApp inquiries.
+            These details are published across the buyer marketplace and used for incoming direct phone calls and buyer inquiries.
           </p>
         </div>
 
@@ -1105,12 +1098,6 @@ function renderTabProfile(container) {
             <label class="form-label">Primary Phone (For Direct Buyer Calls) *</label>
             <input type="tel" id="prof-phone" class="form-input" value="${s.phone || ''}" placeholder="+91 98450 12345" required />
             <small style="color: var(--text-muted); font-size: 0.74rem;">Buyers click this number on vehicle cards to call your showroom directly.</small>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">WhatsApp Number (For Direct Chats) *</label>
-            <input type="tel" id="prof-whatsapp" class="form-input" value="${s.whatsapp || s.phone || ''}" placeholder="919845012345" required />
-            <small style="color: var(--text-muted); font-size: 0.74rem;">Enter with country code (e.g. 919845012345). Opens instant buyer chat.</small>
           </div>
 
           <div class="form-group">
@@ -1208,7 +1195,7 @@ async function saveShowroomProfile() {
   const state = document.getElementById('prof-state')?.value.trim();
   const address = document.getElementById('prof-address')?.value.trim();
   const phone = document.getElementById('prof-phone')?.value.trim();
-  const whatsapp = document.getElementById('prof-whatsapp')?.value.trim();
+  const whatsapp = s.whatsapp || phone;
   const email = document.getElementById('prof-email')?.value.trim();
   const logo = document.getElementById('prof-logo')?.value.trim() || s.logo || s.logo_url;
   const image = document.getElementById('prof-image')?.value.trim() || s.image || s.image_url;

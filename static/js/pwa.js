@@ -9,7 +9,7 @@
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 768;
 
-  // 1. Register Service Worker
+  // 1. Register Service Worker & Check App Update Once (No Repeated Downloads)
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js')
@@ -21,6 +21,105 @@
         });
     });
   }
+
+  // Prevent repeated/looping APK downloads on mobile browsers & check in-app updates cleanly
+  window.triggerSafeApkDownload = function (btnEl, apkUrl) {
+    if (btnEl && btnEl.dataset.downloading === '1') return;
+    if (btnEl) {
+      btnEl.dataset.downloading = '1';
+      setTimeout(() => { delete btnEl.dataset.downloading; }, 8000);
+    }
+    const ver = (window.CARZOO_APP_VERSION && window.CARZOO_APP_VERSION.versionCode) || Date.now();
+    const targetUrl = apkUrl || `/download/apk?v=${ver}`;
+    const a = document.createElement('a');
+    a.href = targetUrl;
+    a.download = 'CarZoo.apk';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  async function checkAppUpdateOnce() {
+    if (!window.isAndroidApp) return;
+    if (sessionStorage.getItem('cz_apk_update_checked')) return;
+    sessionStorage.setItem('cz_apk_update_checked', '1');
+    try {
+      const apiBase = window.API_BASE || '';
+      const res = await fetch(`${apiBase}/api/app-version`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const info = await res.json();
+      const localCode = (window.CARZOO_APP_VERSION && Number(window.CARZOO_APP_VERSION.versionCode)) || 1;
+      if (info && Number(info.versionCode) > localCode) {
+        if (document.getElementById('cz-update-banner')) return;
+        const bar = document.createElement('div');
+        bar.id = 'cz-update-banner';
+        bar.style.cssText = 'position:fixed;bottom:70px;left:12px;right:12px;background:#163459;color:#fff;padding:12px 14px;border-radius:12px;z-index:99998;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 6px 24px rgba(0,0,0,0.28);font-size:0.8rem;';
+        bar.innerHTML = `
+          <div><strong>CarZoo Update v${info.versionName}</strong><div style="font-size:0.72rem;color:#CBD5E1;">Tap to update installed app cleanly</div></div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" id="btn-cz-do-update" style="background:#E2253E;color:#fff;border:none;border-radius:8px;padding:7px 12px;font-weight:800;font-size:0.76rem;cursor:pointer;">Update</button>
+            <button type="button" id="btn-cz-dismiss-update" style="background:transparent;color:#CBD5E1;border:none;font-size:1.1rem;cursor:pointer;">&times;</button>
+          </div>
+        `;
+        document.body.appendChild(bar);
+        document.getElementById('btn-cz-do-update')?.addEventListener('click', (e) => {
+          window.triggerSafeApkDownload(e.currentTarget, `${apiBase}/download/apk?v=${info.versionCode}`);
+          bar.remove();
+        });
+        document.getElementById('btn-cz-dismiss-update')?.addEventListener('click', () => bar.remove());
+      }
+    } catch (e) {}
+  }
+  window.addEventListener('load', checkAppUpdateOnce);
+
+  // Keep mobile bottom navigation fixed down (never ride up with the soft keyboard)
+  (function initKeyboardDockLock() {
+    let baseViewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    let isTextInputFocused = false;
+
+    const updateKeyboardState = () => {
+      if (window.innerWidth > 768) {
+        document.body.classList.remove('keyboard-open');
+        return;
+      }
+      const vvHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (vvHeight > baseViewportHeight) baseViewportHeight = vvHeight;
+      const heightShrunk = (baseViewportHeight - vvHeight) > 120;
+      const keyboardActive = heightShrunk || isTextInputFocused;
+      document.body.classList.toggle('keyboard-open', keyboardActive);
+    };
+
+    document.addEventListener('focusin', (e) => {
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      const type = (e.target && e.target.type) ? e.target.type.toLowerCase() : '';
+      if (tag === 'textarea' || (tag === 'input' && !['checkbox', 'radio', 'range', 'button', 'submit'].includes(type))) {
+        isTextInputFocused = true;
+        updateKeyboardState();
+      }
+    });
+
+    document.addEventListener('focusout', () => {
+      isTextInputFocused = false;
+      setTimeout(updateKeyboardState, 80);
+    });
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        const vvHeight = window.visualViewport.height;
+        if ((baseViewportHeight - vvHeight) <= 80) {
+          isTextInputFocused = false;
+        }
+        updateKeyboardState();
+      });
+    }
+    window.addEventListener('orientationchange', () => {
+      setTimeout(() => {
+        baseViewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+        isTextInputFocused = false;
+        updateKeyboardState();
+      }, 300);
+    });
+  })();
 
   // 2. Capture Android / Chrome PWA Install Prompt
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -94,7 +193,7 @@
     const isLocalhost = host === 'localhost' || host === '127.0.0.1';
     
     // Default server Wi-Fi IP fallback if opened via localhost
-    const wifiIp = window.CARZOO_SERVER_IP || '10.50.15.135';
+    const wifiIp = window.CARZOO_SERVER_IP || '10.214.25.198';
     const targetHost = isLocalhost ? wifiIp : host;
     
     const buyerUrl = `${window.location.protocol}//${targetHost}:${port}/people`;
@@ -172,7 +271,7 @@
           <div class="steps-columns">
             <div class="step-col">
               <span class="step-os">Android (Native APK & PWA)</span>
-              <p>Download our <a href="/CarZoo.apk" download style="color: #E2253E; font-weight: 700;">CarZoo.apk</a> directly or open link & tap <strong>"Add to Home Screen"</strong>.</p>
+              <p>Download <a href="/download/apk" id="btn-modal-download-apk" onclick="event.preventDefault(); window.triggerSafeApkDownload(this);" style="color: #E2253E; font-weight: 700;">CarZoo.apk</a> (auto-updates if already installed, or installs freshly) or tap <strong>"Add to Home Screen"</strong>.</p>
             </div>
             <div class="step-col">
               <span class="step-os">Apple iPhone (Safari)</span>

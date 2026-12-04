@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
   <title>CarZoo — Certified Second-Hand Cars Marketplace</title>
-  <meta name="description" content="Certified second-hand car marketplace connecting verified showroom owners with car buyers. 200+ point inspection, direct phone call & WhatsApp, and zero fake showrooms." />
+  <meta name="description" content="Certified second-hand car marketplace connecting verified showroom owners with car buyers. 200+ point inspection, direct phone calls, and zero fake showrooms." />
   
   <!-- Mobile PWA Standalone Support -->
   <meta name="mobile-web-app-capable" content="yes" />
@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="/static/img/icon_buyer_192.png" />
 
   <!-- Favicon & Stylesheet -->
-  <link rel="icon" type="image/svg+xml" href="static/favicon.svg" />
+  <link rel="icon" type="image/png" href="static/img/icon_buyer_192.png" />
   <link rel="stylesheet" href="static/css/style.css" />
 </head>
 <body class="has-bottom-dock buyer-page">
@@ -29,45 +29,176 @@
       <!-- Logo -->
       <a href="index.html" class="brand-link" title="CarZoo — Choose Role / Home">
         <img src="static/img/carzoo_logo.png" alt="CarZoo" class="brand-logo-img" />
-        <span class="brand-badge">Certified</span>
       </a>
 
-      <!-- Actions -->
+      <!-- Actions (Language Switcher + Logout) -->
       <div class="header-actions">
-        <!-- Switch to Seller/Dealer -->
-        <a href="dealer.html" class="btn-switch-role" title="Switch to Showroom Seller / Dealer Console">
-          <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"/><line x1="9" y1="22" x2="9" y2="22.01"/><line x1="15" y1="22" x2="15" y2="22.01"/></svg>
-          <span>Seller Login</span>
-        </a>
-
-        <!-- Wishlist Button -->
-        <button id="btn-header-wishlist" class="btn-action-pill" title="View Saved Cars">
-          <svg class="cz-icon cz-icon-rose cz-icon-fill" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
-          <span>Wishlist</span>
-          <span id="wishlist-count-badge" class="counter-badge">0</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Mobile Flipkart/Amazon Style Search Bar (Integrated to prevent any overlap) -->
-    <div class="mobile-search-strip">
-      <div class="container">
-        <div class="mobile-search-pill">
-          <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input type="text" id="mob-search-input" class="mob-search-input" placeholder="Search Creta, Thar, BMW, Fortuner…" autocomplete="off" />
-          <button id="btn-clear-mob-search" class="mob-search-clear" style="display: none;" title="Clear search">✕</button>
+        <div class="cz-lang-switcher" data-no-translate="true" role="group" aria-label="Language">
+          <button type="button" class="cz-lang-btn active" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="cz-lang-btn" data-lang="ta" aria-pressed="false">தமிழ்</button>
         </div>
+        <a href="index.html" class="btn-header-logout" onclick="try{localStorage.removeItem('carzoo_buyer_user');}catch(e){}" title="Logout">
+          <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>Logout</span>
+        </a>
       </div>
     </div>
   </header>
 
-  <!-- Mobile Location & Assured Sub-Bar (Hidden to prevent top clutter on mobile) -->
-  <!-- Clean minimalist top layout: Search + Filter Chips + Results -->
+  <!-- Buyer Login & Sign Up Screen -->
+  <section id="buyer-login-screen" class="buyer-login-section" style="display: none;">
+    <div class="container">
+      <div class="portal-login-card buyer-login-card">
+        <div class="portal-login-header">
+          <div class="portal-badge-shield" style="display: inline-flex; align-items: center; gap: 6px;">
+            <svg class="cz-icon cz-icon-sm cz-icon-gold" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            BUYER ACCESS
+          </div>
+          <h2 id="buyer-auth-title" class="portal-login-title">Buyer Login</h2>
+          <p id="buyer-auth-sub" class="portal-login-sub">
+            Welcome back! Log in with your saved phone number or email to continue.
+          </p>
+        </div>
+
+        <div class="buyer-auth-tabs" role="tablist" aria-label="Buyer Authentication Mode">
+          <button type="button" id="tab-buyer-login" class="buyer-auth-tab active" role="tab" aria-selected="true">Login</button>
+          <button type="button" id="tab-buyer-signup" class="buyer-auth-tab" role="tab" aria-selected="false">Sign Up</button>
+        </div>
+
+        <div id="buyer-auth-feedback" class="buyer-auth-feedback" role="alert"></div>
+
+        <!-- Returning Buyer Login Form -->
+        <form id="buyer-login-form" class="portal-form" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="buyer-signin-identifier">Phone Number or Email *</label>
+            <input type="text" id="buyer-signin-identifier" class="form-input" placeholder="e.g. 98450 12345 or rahul@example.com" required autocomplete="username" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="buyer-signin-password">Password *</label>
+            <div class="buyer-password-wrap">
+              <input type="password" id="buyer-signin-password" class="form-input" placeholder="Enter your password" required autocomplete="current-password" />
+              <button type="button" class="btn-toggle-password" data-target="buyer-signin-password" aria-label="Show password">
+                <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" id="btn-buyer-login-submit" class="btn-portal-primary" style="width: 100%; margin-top: 8px; padding: 12px 20px; border-radius: 10px;">
+            <span>Login to Marketplace</span>
+            <span>→</span>
+          </button>
+
+          <div class="buyer-auth-switch-row">
+            New to CarZoo?
+            <button type="button" id="btn-go-buyer-signup" class="buyer-auth-switch-link">Create an account</button>
+          </div>
+        </form>
+
+        <!-- New Buyer Sign Up Form -->
+        <form id="buyer-signup-form" class="portal-form" style="display: none;" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="buyer-signup-name">Full Name *</label>
+            <input type="text" id="buyer-signup-name" class="form-input" placeholder="e.g. Rahul Sharma" required autocomplete="name" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="buyer-signup-phone">Phone Number *</label>
+            <input type="tel" id="buyer-signup-phone" class="form-input" placeholder="e.g. 98450 12345" required autocomplete="tel" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="buyer-signup-email">Email Address *</label>
+            <input type="email" id="buyer-signup-email" class="form-input" placeholder="e.g. rahul@example.com" required autocomplete="email" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="buyer-signup-password">Create Password *</label>
+            <div class="buyer-password-wrap">
+              <input type="password" id="buyer-signup-password" class="form-input" placeholder="Minimum 4 characters" required autocomplete="new-password" />
+              <button type="button" class="btn-toggle-password" data-target="buyer-signup-password" aria-label="Show password">
+                <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" id="btn-buyer-signup-submit" class="btn-portal-primary" style="width: 100%; margin-top: 8px; padding: 12px 20px; border-radius: 10px;">
+            <span>Create Account &amp; Continue</span>
+            <span>→</span>
+          </button>
+
+          <div class="buyer-auth-switch-row">
+            Already have an account?
+            <button type="button" id="btn-go-buyer-login" class="buyer-auth-switch-link">Login here</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Desktop Sub-Tabs Bar (Clean navigation without upper header clutter) -->
+  <div class="desktop-buyer-tabs">
+    <div class="container desktop-tabs-inner">
+      <button class="desktop-tab-btn active" id="desk-nav-cars">
+        <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9L2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>
+        <span>Explore Cars</span>
+      </button>
+      <button class="desktop-tab-btn" id="desk-nav-search">
+        <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <span>Search Cars</span>
+      </button>
+      <button class="desktop-tab-btn" id="desk-nav-inspection">
+        <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>Inspection Team</span>
+      </button>
+      <button class="desktop-tab-btn" id="desk-nav-wishlist">
+        <svg class="cz-icon cz-icon-sm cz-icon-rose cz-icon-fill" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+        <span>Wishlist</span>
+        <span id="desk-wishlist-badge" class="counter-badge">0</span>
+      </button>
+    </div>
+  </div>
 
   <!-- =======================================================
        PUBLIC BUYER MARKETPLACE APP
        ======================================================= -->
   <main id="marketplace-view">
+    <!-- Buyer District / Location Selector Bar -->
+    <div class="buyer-location-strip">
+      <div class="container buyer-location-inner">
+        <label class="buyer-location-label" for="buyer-district-select">
+          <svg class="cz-icon cz-icon-sm cz-icon-rose" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span>Your District:</span>
+        </label>
+        <select id="buyer-district-select" class="buyer-district-select" aria-label="Select Your District">
+          <option value="All">Select Your District</option>
+          <option value="Chennai">Chennai</option>
+          <option value="Chengalpattu">Chengalpattu</option>
+          <option value="Kanchipuram">Kanchipuram</option>
+          <option value="Tiruvallur">Tiruvallur</option>
+          <option value="Vellore">Vellore</option>
+          <option value="Cuddalore">Cuddalore</option>
+          <option value="Coimbatore">Coimbatore</option>
+          <option value="Tiruppur">Tiruppur</option>
+          <option value="Erode">Erode</option>
+          <option value="Salem">Salem</option>
+          <option value="Hosur">Hosur (Krishnagiri)</option>
+          <option value="Madurai">Madurai</option>
+          <option value="Tiruchirappalli">Tiruchirappalli</option>
+          <option value="Thanjavur">Thanjavur</option>
+          <option value="Dindigul">Dindigul</option>
+          <option value="Tirunelveli">Tirunelveli</option>
+          <option value="Thoothukudi">Thoothukudi</option>
+          <option value="Kanyakumari">Kanyakumari</option>
+          <option value="Bengaluru">Bengaluru</option>
+          <option value="Mumbai">Mumbai</option>
+          <option value="New Delhi">New Delhi</option>
+          <option value="Hyderabad">Hyderabad</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="buyer-tab-explore">
     <!-- Hero Showcase Section (Desktop/Tablet) -->
     <section class="hero-section">
       <div class="container">
@@ -77,7 +208,7 @@
             Great Cars. <span>Second Stories.</span>
           </h1>
           <p class="hero-subtitle">
-            Browse verified pre-owned vehicles uploaded directly by certified automotive showroom owners. Direct dealer calls, instant WhatsApp, and zero unverified listings.
+            Browse verified pre-owned vehicles uploaded directly by certified automotive showroom owners. Direct dealer phone calls and zero unverified listings.
           </p>
 
           <!-- Trust Badges -->
@@ -88,69 +219,13 @@
             <div class="trust-item"><svg class="cz-icon cz-icon-blue" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg> 7-Day Money Back Guarantee</div>
           </div>
 
-          <!-- Multi-Criteria Search Widget -->
-          <div class="hero-search-widget">
-            <form id="hero-search-form" class="search-form-grid">
-              <!-- Keyword -->
-              <div class="form-control-wrap">
-                <span class="search-input-icon"><svg class="cz-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-                <input type="text" id="hero-search-input" class="search-input" placeholder="Search Creta, Thar, BMW 3 Series, Fortuner…" />
-              </div>
-
-              <!-- Brand -->
-              <div class="form-control-wrap">
-                <select id="hero-brand-select" class="search-select">
-                  <option value="All">All Brands</option>
-                  <option value="Hyundai">Hyundai</option>
-                  <option value="Mahindra">Mahindra</option>
-                  <option value="BMW">BMW</option>
-                  <option value="Toyota">Toyota</option>
-                  <option value="Mercedes-Benz">Mercedes-Benz</option>
-                  <option value="Audi">Audi</option>
-                  <option value="Tata">Tata</option>
-                  <option value="Honda">Honda</option>
-                  <option value="Volkswagen">Volkswagen</option>
-                  <option value="Kia">Kia</option>
-                  <option value="Maruti Suzuki">Maruti Suzuki</option>
-                </select>
-              </div>
-
-              <!-- Body Type -->
-              <div class="form-control-wrap">
-                <select id="hero-category-select" class="search-select">
-                  <option value="All">All Body Styles</option>
-                  <option value="suv">SUV & 4x4</option>
-                  <option value="sedan">Luxury Sedan</option>
-                  <option value="hatchback">Hatchback</option>
-                  <option value="ev">Electric / EV</option>
-                </select>
-              </div>
-
-              <!-- Verified Showroom -->
-              <div class="form-control-wrap">
-                <select id="hero-showroom-select" class="search-select">
-                  <option value="All">All Certified Showrooms</option>
-                  <!-- Populated dynamically -->
-                </select>
-              </div>
-
-              <!-- Budget -->
-              <div class="form-control-wrap">
-                <select id="hero-budget-select" class="search-select">
-                  <option value="All">Any Budget</option>
-                  <option value="under-10l">Under ₹10 Lakh</option>
-                  <option value="10l-25l">₹10L – ₹25 Lakh</option>
-                  <option value="25l-50l">₹25L – ₹50 Lakh</option>
-                  <option value="above-50l">Above ₹50 Lakh</option>
-                </select>
-              </div>
-
-              <!-- Submit -->
-              <button type="submit" class="btn-hero-search">
-                <span>Find Cars</span>
-                <span>→</span>
-              </button>
-            </form>
+          <!-- CTA to Open Dedicated Search Tab -->
+          <div style="margin-top: 22px;">
+            <button type="button" id="btn-hero-open-search" class="btn-portal-primary" style="padding: 13px 28px; border-radius: 999px; font-size: 0.95rem;">
+              <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <span>Search All Certified Cars</span>
+              <span>→</span>
+            </button>
           </div>
         </div>
       </div>
@@ -177,39 +252,353 @@
     <!-- Main Inventory Section -->
     <section id="inventory" class="inventory-section">
       <div class="container">
-        <!-- Section Header (Amazon/Flipkart Controls) -->
-        <div class="inventory-header">
-          <div>
-            <h2 id="results-count-num" class="results-count">Certified Cars Available</h2>
-          </div>
+        <!-- Backdrop for mobile drawer -->
+        <div id="filters-backdrop" class="filters-backdrop"></div>
 
-          <div class="inventory-controls">
-            <div class="sort-wrap">
-              <label class="sort-label">Sort:</label>
-              <select id="inventory-sort-select" class="sort-select">
-                <option value="featured">Featured First</option>
-                <option value="price-low">Price: Low to High</option>
-                <option value="price-high">Price: High to Low</option>
-                <option value="km-low">KM: Lowest First</option>
-                <option value="year-new">Model Year: Newest</option>
-              </select>
+        <div class="inventory-layout">
+          <!-- Left Filter Sidebar (16 Custom Automotive Filter Modules) -->
+          <aside id="marketplace-filters-sidebar" class="filters-sidebar">
+            <div class="filters-sidebar-inner">
+              <div class="filters-sidebar-header">
+                <div class="filters-title-wrap">
+                  <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                  <h3 class="filters-sidebar-title">Filters</h3>
+                  <span id="filters-active-count" class="filters-count-pill" style="display:none;">0</span>
+                </div>
+                <div class="filters-header-actions">
+                  <button id="btn-reset-filters" class="btn-reset-filters" title="Reset all filters">Clear All</button>
+                  <button id="btn-close-filters-mobile" class="btn-close-filters-mobile" title="Close filters">
+                    <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 1. Budget -->
+              <div class="filter-group filter-budget-group">
+                <div class="filter-group-header no-collapse">
+                  <span class="filter-group-title">Budget</span>
+                </div>
+                <div class="filter-budget-range-display">
+                  <span id="budget-min-val" class="budget-val">₹ 0</span>
+                  <span id="budget-max-val" class="budget-val">₹ 1,00,00,000</span>
+                </div>
+                <div class="filter-budget-slider-wrap">
+                  <input type="range" id="filter-budget-slider" min="0" max="10000000" step="50000" value="10000000" class="budget-slider" />
+                </div>
+                <div class="filter-budget-labels">
+                  <span>Minimum</span>
+                  <span>Maximum</span>
+                </div>
+                <div class="budget-quick-pills">
+                  <button class="budget-pill" data-max="1000000">Under 10L</button>
+                  <button class="budget-pill" data-min="1000000" data-max="2500000">10L – 25L</button>
+                  <button class="budget-pill" data-min="2500000" data-max="5000000">25L – 50L</button>
+                  <button class="budget-pill active" data-min="0" data-max="10000000">All</button>
+                </div>
+              </div>
+
+              <!-- 2. Make & Model -->
+              <div class="filter-group">
+                <div class="filter-accordion-header active" data-toggle="filter-make-model">
+                  <span class="filter-group-title">Make & Model</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-make-model" class="filter-accordion-body open">
+                  <div class="filter-search-box">
+                    <input type="text" id="filter-brand-search" placeholder="Search make or model..." class="filter-sub-input" />
+                  </div>
+                  <div class="filter-options-list" id="filter-brands-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="Hyundai"><span>Hyundai</span><span class="count">(1)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="Mahindra"><span>Mahindra</span><span class="count">(1)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="BMW"><span>BMW</span><span class="count">(1)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="Mercedes-Benz"><span>Mercedes-Benz</span><span class="count">(2)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="Maruti Suzuki"><span>Maruti Suzuki</span><span class="count">(1)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="Audi"><span>Audi</span><span class="count">(1)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="Porsche"><span>Porsche</span><span class="count">(1)</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. Car Category -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-category">
+                  <span class="filter-group-title">Car Category</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-category" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-cat" value="suv"><span>SUV & 4x4</span><span class="count">(3)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-cat" value="sedan"><span>Sedan</span><span class="count">(3)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-cat" value="hatchback"><span>Hatchback</span><span class="count">(1)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-cat" value="luxury"><span>Luxury Collection</span><span class="count">(5)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-cat" value="electric"><span>Electric / Hybrid</span><span class="count">(1)</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. Model Year -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-year">
+                  <span class="filter-group-title">Model Year</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-year" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-year" value="2024"><span>2024 & Newer</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-year" value="2023"><span>2023</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-year" value="2022"><span>2022</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-year" value="2021"><span>2021</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-year" value="older"><span>2020 & Older</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 5. Return Assurance -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-assurance">
+                  <span class="filter-group-title">Return Assurance</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-assurance" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-assurance" value="7day"><span>7-Day Money Back Guarantee</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-assurance" value="1yr"><span>1-Year Pan-India Warranty</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-assurance" value="inspected"><span>200-Pt Certified Quality</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 6. Kms Driven -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-kms">
+                  <span class="filter-group-title">Kms Driven</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-kms" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-km" value="under-10k"><span>Under 10,000 km</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-km" value="10k-30k"><span>10,000 – 30,000 km</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-km" value="30k-60k"><span>30,000 – 60,000 km</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-km" value="60k-plus"><span>60,000+ km</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 7. Fuel -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-fuel">
+                  <span class="filter-group-title">Fuel</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-fuel" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-fuel" value="Petrol"><span>Petrol</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-fuel" value="Diesel"><span>Diesel</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-fuel" value="Electric"><span>Electric (EV)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-fuel" value="Hybrid"><span>Hybrid</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-fuel" value="CNG"><span>CNG</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 8. Body Type -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-body-type">
+                  <span class="filter-group-title">Body Type</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-body-type" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-body" value="SUV"><span>SUV</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-body" value="Sedan"><span>Sedan</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-body" value="Hatchback"><span>Hatchback</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-body" value="Coupe"><span>Coupe / GT</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-body" value="MUV"><span>MUV</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 9. Transmission -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-transmission">
+                  <span class="filter-group-title">Transmission</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-transmission" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-transmission" value="Automatic"><span>Automatic (DCT / AT / CVT)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-transmission" value="Manual"><span>Manual</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 10. Color -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-color">
+                  <span class="filter-group-title">Color</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-color" class="filter-accordion-body">
+                  <div class="filter-options-list filter-colors-palette">
+                    <label class="filter-color-chip"><input type="checkbox" name="filter-color" value="White"><span class="color-dot" style="background:#FFFFFF;border:1px solid #D1D5DB;"></span><span>White</span></label>
+                    <label class="filter-color-chip"><input type="checkbox" name="filter-color" value="Black"><span class="color-dot" style="background:#111827;"></span><span>Black</span></label>
+                    <label class="filter-color-chip"><input type="checkbox" name="filter-color" value="Blue"><span class="color-dot" style="background:#2563EB;"></span><span>Blue</span></label>
+                    <label class="filter-color-chip"><input type="checkbox" name="filter-color" value="Grey"><span class="color-dot" style="background:#6B7280;"></span><span>Grey / Silver</span></label>
+                    <label class="filter-color-chip"><input type="checkbox" name="filter-color" value="Red"><span class="color-dot" style="background:#DC2626;"></span><span>Red</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 11. Features -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-features">
+                  <span class="filter-group-title">Features</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-features" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-feat" value="Sunroof"><span>Panoramic Sunroof</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-feat" value="Ventilated"><span>Ventilated Seats</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-feat" value="ADAS"><span>Level-2 ADAS Tech</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-feat" value="360"><span>360-Degree Camera</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-feat" value="Leather"><span>Leather Upholstery</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-feat" value="Cruise"><span>Cruise Control</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 12. Seats -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-seats">
+                  <span class="filter-group-title">Seats</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-seats" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-seats" value="4"><span>4 Seater</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-seats" value="5"><span>5 Seater</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-seats" value="7"><span>7 Seater</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-seats" value="8"><span>8 Seater</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 13. Owners -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-owners">
+                  <span class="filter-group-title">Owners</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-owners" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-owner" value="1"><span>1st Owner</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-owner" value="2"><span>2nd Owner</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-owner" value="3+"><span>3rd Owner or more</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 14. RTO -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-rto">
+                  <span class="filter-group-title">RTO</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-rto" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-rto" value="KA"><span>Karnataka (KA)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-rto" value="MH"><span>Maharashtra (MH)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-rto" value="DL"><span>Delhi (DL)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-rto" value="TN"><span>Tamil Nadu (TN)</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-rto" value="TS"><span>Telangana (TS)</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 15. Safety -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-safety">
+                  <span class="filter-group-title">Safety</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-safety" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-safety" value="5star"><span>5-Star Safety Rated</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-safety" value="6airbags"><span>6+ Airbags</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-safety" value="adas"><span>ADAS Advanced Safety</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-safety" value="esp"><span>Electronic Stability Program (ESP)</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 16. Discount -->
+              <div class="filter-group">
+                <div class="filter-accordion-header" data-toggle="filter-discount">
+                  <span class="filter-group-title">Discount</span>
+                  <svg class="cz-icon cz-icon-xs filter-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+                </div>
+                <div id="filter-discount" class="filter-accordion-body">
+                  <div class="filter-options-list">
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-discount" value="great-deal"><span>Great Value Verified</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-discount" value="price-drop"><span>Recently Price-Dropped</span></label>
+                    <label class="filter-checkbox-item"><input type="checkbox" name="filter-discount" value="zero-down"><span>Zero Downpayment Available</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Mobile Apply Sticky Bottom Bar -->
+              <div class="filters-mobile-bottom-bar">
+                <button id="btn-apply-filters-mobile" class="btn-portal-primary" style="width: 100%; border-radius: 30px; padding: 12px 20px;">
+                  Apply Filters
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Right Main Inventory Content Area -->
+          <div class="inventory-main-content">
+            <!-- Section Header (Amazon/Flipkart Controls) -->
+            <div class="inventory-header">
+              <div>
+                <h2 id="results-count-num" class="results-count">Certified Cars Available</h2>
+              </div>
+
+              <div class="inventory-controls">
+                <!-- Mobile Filter Trigger Button -->
+                <button id="btn-open-filters" class="btn-filter-trigger" title="Open Filters">
+                  <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                  <span>Filters</span>
+                  <span id="mobile-filter-badge" class="filter-badge" style="display:none;">0</span>
+                </button>
+
+                <div class="sort-wrap">
+                  <label class="sort-label">Sort:</label>
+                  <select id="inventory-sort-select" class="sort-select">
+                    <option value="featured">Featured First</option>
+                    <option value="price-low">Price: Low to High</option>
+                    <option value="price-high">Price: High to Low</option>
+                    <option value="km-low">KM: Lowest First</option>
+                    <option value="year-new">Model Year: Newest</option>
+                  </select>
+                </div>
+
+                <!-- 2-Column Grid vs List View Switcher (Amazon/Flipkart UI) -->
+                <div class="view-mode-toggle" title="Switch View Mode">
+                  <button id="btn-toggle-grid" class="view-btn active" title="2-Column Grid View">
+                    <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+                  </button>
+                  <button id="btn-toggle-list" class="view-btn" title="Single-Column List View">
+                    <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <!-- 2-Column Grid vs List View Switcher (Amazon/Flipkart UI) -->
-            <div class="view-mode-toggle" title="Switch View Mode">
-              <button id="btn-toggle-grid" class="view-btn active" title="2-Column Grid View">
-                <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-              </button>
-              <button id="btn-toggle-list" class="view-btn" title="Single-Column List View">
-                <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-              </button>
+            <!-- Cars Grid -->
+            <div id="cars-grid" class="cars-grid">
+              <!-- Rendered dynamically via buyer.js -->
             </div>
           </div>
-        </div>
-
-        <!-- Cars Grid -->
-        <div id="cars-grid" class="cars-grid">
-          <!-- Rendered dynamically via buyer.js -->
         </div>
       </div>
     </section>
@@ -265,6 +654,138 @@
         </div>
       </div>
     </section>
+    </div><!-- End #buyer-tab-explore -->
+
+    <!-- TAB 2: DEDICATED SEARCH CARS TAB -->
+    <section id="buyer-tab-search" class="buyer-search-tab-section" style="display: none;">
+      <div class="container">
+        <div class="search-tab-top-bar">
+          <button type="button" id="btn-search-tab-back" class="btn-search-back" title="Back to Explore">
+            <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <div class="search-tab-input-wrap">
+            <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" id="dedicated-search-input" class="dedicated-search-input" placeholder="Search Creta, Thar, BMW, Diesel…" autocomplete="off" />
+            <button type="button" id="btn-clear-dedicated-search" class="mob-search-clear" style="display: none;" title="Clear search">✕</button>
+          </div>
+        </div>
+
+        <div class="search-dropdown-row">
+          <select id="search-car-dropdown" class="search-dropdown-select" aria-label="Filter by Car or Brand">
+            <option value="All">All Cars & Brands</option>
+          </select>
+          <select id="search-fuel-dropdown" class="search-dropdown-select" aria-label="Filter by Fuel or City">
+            <option value="All">Fuel / City (All)</option>
+            <optgroup label="Fuel & Transmission">
+              <option value="fuel:Petrol">Petrol</option>
+              <option value="fuel:Diesel">Diesel</option>
+              <option value="fuel:Electric">Electric (EV)</option>
+              <option value="trans:Automatic">Automatic</option>
+              <option value="trans:Manual">Manual</option>
+            </optgroup>
+            <optgroup label="Showroom City">
+              <option value="city:Bengaluru">Bengaluru</option>
+              <option value="city:Mumbai">Mumbai</option>
+              <option value="city:New Delhi">New Delhi</option>
+              <option value="city:Chennai">Chennai</option>
+              <option value="city:Hyderabad">Hyderabad</option>
+            </optgroup>
+          </select>
+        </div>
+
+        <div class="search-tab-results-header">
+          <span id="search-results-count" style="font-weight: 800; font-size: 0.9rem; color: #163459;">Search by car name or select a dropdown filter</span>
+        </div>
+
+        <div id="search-results-grid" class="cars-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: INSPECTION TEAM TAB -->
+    <section id="buyer-tab-inspection" class="inspection-tab-section" style="display: none;">
+      <div class="container">
+        <div class="inspection-hero-card">
+          <div class="inspection-hero-badge">
+            <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>CarZoo Certified Quality Lab</span>
+          </div>
+          <h2 class="inspection-hero-title">200-Point Vehicle Inspection Team</h2>
+          <p class="inspection-hero-sub">
+            Every car listed on CarZoo undergoes a rigorous physical, mechanical, and legal audit conducted by SAE-certified automotive engineers before going live.
+          </p>
+          <div class="inspection-stats-strip">
+            <div class="inspection-stat-box">
+              <div class="inspection-stat-num">200+</div>
+              <div class="inspection-stat-lbl">Audit Checkpoints</div>
+            </div>
+            <div class="inspection-stat-box">
+              <div class="inspection-stat-num">100%</div>
+              <div class="inspection-stat-lbl">Odometer Verified</div>
+            </div>
+            <div class="inspection-stat-box">
+              <div class="inspection-stat-num">1-Yr</div>
+              <div class="inspection-stat-lbl">Backed Warranty</div>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="inspection-sub-heading">6-Stage Engineering Inspection Protocol</h3>
+        <div class="inspection-pillars-grid">
+          <div class="inspection-pillar-card">
+            <div class="inspection-pillar-head">
+              <svg class="cz-icon cz-icon-sm cz-icon-blue" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span>Engine & Gearbox</span>
+            </div>
+            <p>OBD-II live fault scan, compression pressure, coolant leaks, clutch bite & turbo boost audit.</p>
+          </div>
+          <div class="inspection-pillar-card">
+            <div class="inspection-pillar-head">
+              <svg class="cz-icon cz-icon-sm cz-icon-emerald" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Chassis & Flood Check</span>
+            </div>
+            <p>Zero structural weld damage, A/B/C pillar symmetry, apron integrity & flood line verification.</p>
+          </div>
+          <div class="inspection-pillar-card">
+            <div class="inspection-pillar-head">
+              <svg class="cz-icon cz-icon-sm cz-icon-rose" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+              <span>Paint Micrometer</span>
+            </div>
+            <p>Digital paint depth readings on every panel to detect repaints, putty work, or hidden repairs.</p>
+          </div>
+          <div class="inspection-pillar-card">
+            <div class="inspection-pillar-head">
+              <svg class="cz-icon cz-icon-sm cz-icon-gold" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span>Road Test & Brakes</span>
+            </div>
+            <p>High-speed stability check, suspension damping, ABS calibration, tyre tread & brake pad thickness.</p>
+          </div>
+          <div class="inspection-pillar-card">
+            <div class="inspection-pillar-head">
+              <svg class="cz-icon cz-icon-sm cz-icon-blue" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span>ADAS & Electronics</span>
+            </div>
+            <p>Battery SoH diagnostics, EV high-voltage health, AC cooling delta, sunroof & sensor test.</p>
+          </div>
+          <div class="inspection-pillar-card">
+            <div class="inspection-pillar-head">
+              <svg class="cz-icon cz-icon-sm cz-icon-emerald" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span>RC & Legal Audit</span>
+            </div>
+            <p>Parivahan RTO history, challan clearance, insurance validity, NCB & authorized service logs.</p>
+          </div>
+        </div>
+
+        <h3 class="inspection-sub-heading">Meet Our Certified Regional Inspection Leads</h3>
+        <div id="inspection-team-dynamic"></div>
+
+        <div style="text-align: center;">
+          <button type="button" id="btn-inspection-browse-cars" class="btn-portal-primary" style="padding: 12px 26px; border-radius: 30px;">
+            <span>Browse All 200-Pt Inspected Cars</span>
+            <span>→</span>
+          </button>
+        </div>
+      </div>
+    </section>
 
     <!-- Vehicle Details Modal -->
     <div id="vehicle-detail-modal" class="modal-overlay" role="dialog" aria-modal="true">
@@ -287,6 +808,10 @@
       <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
       <span class="mobile-nav-label">Search</span>
     </button>
+    <button class="mobile-nav-item" id="mob-nav-inspection">
+      <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></span>
+      <span class="mobile-nav-label">Inspection</span>
+    </button>
     <button class="mobile-nav-item" id="mob-nav-wishlist">
       <div class="mobile-icon-wrap">
         <span class="mobile-nav-icon"><svg class="cz-icon cz-icon-rose cz-icon-fill" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span>
@@ -294,10 +819,6 @@
       </div>
       <span class="mobile-nav-label">Wishlist</span>
     </button>
-    <a href="index.html" class="mobile-nav-item" id="mob-nav-role" title="Change Role (Buyer or Seller)">
-      <span class="mobile-nav-icon"><svg class="cz-icon" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg></span>
-      <span class="mobile-nav-label">Role</span>
-    </a>
   </nav>
 
   <!-- =======================================================
@@ -310,10 +831,9 @@
         <div>
           <div class="brand-link" style="margin-bottom: 14px;">
             <img src="static/img/carzoo_logo.png" alt="CarZoo" class="brand-logo-img" style="height: 38px;" />
-            <span class="brand-badge">Certified</span>
           </div>
           <p style="font-size: 0.84rem; color: var(--text-muted); line-height: 1.6; max-width: 320px;">
-            India's certified second-hand car showroom mediator platform. Connecting verified dealers with car buyers through direct calls, WhatsApp, and inspected inventories.
+            India's certified second-hand car showroom mediator platform. Connecting verified dealers with car buyers through direct calls and inspected inventories.
           </p>
         </div>
 
@@ -364,11 +884,104 @@
   </footer>
 
   <!-- Scripts -->
+  <script src="static/js/app_version.js"></script>
+  <script src="static/js/i18n.js"></script>
   <script src="static/js/icons.js"></script>
   <script src="static/js/qr.js"></script>
   <script src="static/js/pwa.js"></script>
   <script src="static/js/mockData.js"></script>
   <script src="static/js/buyer.js"></script>
+  <script>
+    let backExitTimer = null;
+    let lastBackActionTime = 0;
+
+    function showAppToast(msg) {
+      let toast = document.getElementById('portal-toast');
+      if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'portal-toast';
+        toast.className = 'portal-toast';
+        document.body.appendChild(toast);
+      }
+      toast.innerHTML = msg;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    function handleAppBack() {
+      const now = Date.now();
+      if (now - lastBackActionTime < 320) return true;
+
+      // 0. If mobile filter drawer is open, close it
+      const filterDrawer = document.getElementById('marketplace-filters-sidebar');
+      if (filterDrawer && filterDrawer.classList.contains('drawer-open')) {
+        filterDrawer.classList.remove('drawer-open');
+        document.getElementById('filters-backdrop')?.classList.remove('open');
+        document.body.style.overflow = '';
+        lastBackActionTime = now;
+        return true;
+      }
+
+      const openModal = document.querySelector('.modal-overlay.open');
+      if (openModal) {
+        openModal.classList.remove('open');
+        lastBackActionTime = now;
+        return true;
+      }
+
+      if (window.buyerState && ((window.buyerState.activeTab && window.buyerState.activeTab !== 'explore') || (window.buyerState.filters && window.buyerState.filters.onlyWishlist))) {
+        if (window.switchBuyerTab) window.switchBuyerTab('explore');
+        lastBackActionTime = now;
+        return true;
+      }
+
+      window.location.href = '/';
+      lastBackActionTime = now;
+      return true;
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        if (!history.state || history.state.view !== 'root') {
+          history.replaceState({ view: 'root' }, '', window.location.pathname);
+          history.pushState({ view: 'buffer' }, '', window.location.pathname);
+        }
+      } catch(err) {}
+    });
+
+    window.addEventListener('popstate', (e) => {
+      const handled = handleAppBack();
+      if (handled) {
+        try { history.pushState({ view: 'buffer' }, '', window.location.pathname); } catch(err) {}
+      }
+    });
+
+    let touchStartX = 0, touchStartY = 0, touchStartTime = 0;
+    window.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length === 1) {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchStartTime = Date.now();
+      }
+    }, { passive: true });
+
+    window.addEventListener('touchend', (e) => {
+      if (e.changedTouches && e.changedTouches.length === 1) {
+        const deltaX = e.changedTouches[0].clientX - touchStartX;
+        const deltaY = Math.abs(e.changedTouches[0].clientY - touchStartY);
+        const deltaTime = Date.now() - touchStartTime;
+        if (touchStartX <= 50 && deltaX > 60 && deltaY < 60 && deltaTime < 650) {
+          handleAppBack();
+        }
+      }
+    }, { passive: true });
+
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+      window.Capacitor.Plugins.App.addListener('backButton', () => {
+        handleAppBack();
+      });
+    }
+  </script>
 </body>
 </html>
 

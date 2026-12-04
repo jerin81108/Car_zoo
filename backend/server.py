@@ -116,6 +116,23 @@ def init_db():
     );
     """)
 
+    # Registered Buyers table (Sign Up & Login)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS buyers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        email TEXT NOT NULL,
+        password_hash TEXT,
+        created_at TEXT,
+        last_login_at TEXT
+    );
+    """)
+    cursor.execute("PRAGMA table_info(buyers);")
+    buyer_cols = {r[1] for r in cursor.fetchall()}
+    if 'password_hash' not in buyer_cols:
+        cursor.execute("ALTER TABLE buyers ADD COLUMN password_hash TEXT;")
+
     # Pre-seed verified showrooms if empty
     cursor.execute("SELECT COUNT(*) FROM showrooms;")
     if cursor.fetchone()[0] == 0:
@@ -583,20 +600,50 @@ def serve_manifest_buyer():
 def serve_manifest_showroom():
     return send_from_directory(ROOT_DIR, 'manifest.json', mimetype='application/manifest+json')
 
+def _serve_carzoo_apk():
+    """Serve CarZoo.apk cleanly without SW caching or range stalls that cause repeated browser downloads."""
+    resp = send_from_directory(
+        ROOT_DIR,
+        'CarZoo.apk',
+        as_attachment=True,
+        download_name='CarZoo.apk',
+        mimetype='application/vnd.android.package-archive',
+        conditional=True
+    )
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    resp.headers['Pragma'] = 'no-cache'
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
 @app.route('/download/apk')
 @app.route('/CarZoo.apk')
 def download_unified_apk():
-    return send_from_directory(ROOT_DIR, 'CarZoo.apk', as_attachment=True, download_name='CarZoo.apk', mimetype='application/vnd.android.package-archive')
+    return _serve_carzoo_apk()
 
 @app.route('/download/buyer-apk')
 @app.route('/CarZoo_Buyer.apk')
 def download_buyer_apk():
-    return send_from_directory(ROOT_DIR, 'CarZoo.apk', as_attachment=True, download_name='CarZoo.apk', mimetype='application/vnd.android.package-archive')
+    return _serve_carzoo_apk()
 
 @app.route('/download/showroom-apk')
 @app.route('/CarZoo_Showroom.apk')
 def download_showroom_apk():
-    return send_from_directory(ROOT_DIR, 'CarZoo.apk', as_attachment=True, download_name='CarZoo.apk', mimetype='application/vnd.android.package-archive')
+    return _serve_carzoo_apk()
+
+@app.route('/api/app-version')
+def api_app_version():
+    ver_file = os.path.join(ROOT_DIR, 'app_version.json')
+    apk_file = os.path.join(ROOT_DIR, 'CarZoo.apk')
+    info = {'versionCode': 2, 'versionName': '2.0.2', 'packageId': 'com.autohub.marketplace'}
+    if os.path.isfile(ver_file):
+        try:
+            with open(ver_file, 'r', encoding='utf-8') as f:
+                info.update(json.load(f))
+        except Exception:
+            pass
+    info['fileSize'] = os.path.getsize(apk_file) if os.path.isfile(apk_file) else 0
+    info['apkUrl'] = f"/download/apk?v={info['versionCode']}"
+    return jsonify(info)
 
 @app.route('/api/server-info')
 def api_server_info():
@@ -1217,6 +1264,112 @@ def get_public_showrooms():
 
     return jsonify({'success': True, 'showrooms': showrooms, 'total': len(showrooms)})
 
+def normalize_buyer_phone(raw_phone: str) -> str:
+    digits = ''.join(c for c in (raw_phone or '') if c.isdigit())
+    return digits[-10:] if len(digits) > 10 else digits
+
+
+@app.route('/api/buyer/signup', methods=['POST'])
+def buyer_signup():
+    data = request.get_json() or {}
+    name = (data.get('name') or '').strip()
+    phone = (data.get('phone') or '').strip()
+    email = (data.get('email') or '').strip()
+    password = (data.get('password') or '').strip()
+
+    digits = normalize_buyer_phone(phone)
+    if not name or len(digits) < 10 or '@' not in email or '.' not in email.split('@')[-1]:
+        return jsonify({'error': 'Please provide a valid full name, 10-digit phone number, and email address.'}), 400
+    if len(password) < 4:
+        return jsonify({'error': 'Password must be at least 4 characters long.'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, phone, email FROM buyers;")
+    for existing in cursor.fetchall():
+        if normalize_buyer_phone(existing['phone']) == digits or (existing['email'] or '').strip().lower() == email.lower():
+            conn.close()
+            return jsonify({'error': 'An account with this phone number or email already exists. Please login instead.', 'code': 'ALREADY_EXISTS'}), 409
+
+    now = datetime.utcnow().isoformat()
+    buyer_id = f"buy-{uuid.uuid4().hex[:6]}"
+    cursor.execute(
+        "INSERT INTO buyers (id, name, phone, email, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?, ?);",
+        (buyer_id, name, digits, email.lower(), hash_password(password), now, now)
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'buyer': {
+            'id': buyer_id,
+            'name': name,
+            'phone': digits,
+            'email': email.lower()
+        }
+    }), 201
+
+
+@app.route('/api/buyer/login', methods=['POST'])
+def buyer_login():
+    data = request.get_json() or {}
+    identifier = (data.get('identifier') or data.get('email') or data.get('phone') or '').strip()
+    password = (data.get('password') or '').strip()
+
+    if not identifier:
+        return jsonify({'error': 'Please enter your registered phone number or email.'}), 400
+    if len(password) < 4:
+        return jsonify({'error': 'Please enter your password (minimum 4 characters).'}), 400
+
+    id_digits = normalize_buyer_phone(identifier)
+    is_email = '@' in identifier
+
+    conn = get_db()
+    cursor = conn.cursor()
+    row = None
+    if is_email:
+        cursor.execute("SELECT * FROM buyers WHERE LOWER(TRIM(email)) = LOWER(?);", (identifier,))
+        row = cursor.fetchone()
+    else:
+        if len(id_digits) < 10:
+            conn.close()
+            return jsonify({'error': 'Please enter a valid 10-digit phone number or email address.'}), 400
+        cursor.execute("SELECT * FROM buyers;")
+        for candidate in cursor.fetchall():
+            if normalize_buyer_phone(candidate['phone']) == id_digits:
+                row = candidate
+                break
+
+    if not row:
+        conn.close()
+        return jsonify({'error': 'No account found with that phone or email. Please Sign Up first.', 'code': 'NOT_FOUND'}), 404
+
+    stored_hash = row['password_hash'] if 'password_hash' in row.keys() else None
+    if stored_hash:
+        if hash_password(password) != stored_hash:
+            conn.close()
+            return jsonify({'error': 'Incorrect password. Please try again.'}), 401
+    else:
+        # Upgrade legacy pre-password buyer row seamlessly on first password login
+        cursor.execute("UPDATE buyers SET password_hash = ? WHERE id = ?;", (hash_password(password), row['id']))
+
+    now = datetime.utcnow().isoformat()
+    cursor.execute("UPDATE buyers SET last_login_at = ? WHERE id = ?;", (now, row['id']))
+    conn.commit()
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'buyer': {
+            'id': row['id'],
+            'name': row['name'],
+            'phone': row['phone'],
+            'email': row['email']
+        }
+    })
+
+
 @app.route('/api/public/enquire', methods=['POST'])
 def submit_buyer_enquiry():
     data = request.get_json() or {}
@@ -1252,7 +1405,7 @@ def submit_buyer_enquiry():
         buyer_phone,
         data.get('buyer_email', ''),
         preferred_date,
-        message or 'Interested in this vehicle. Please call or WhatsApp with inspection details.',
+        message or 'Interested in this vehicle. Please call with inspection details.',
         datetime.utcnow().isoformat()
     ))
     conn.commit()
@@ -1270,7 +1423,7 @@ def submit_buyer_enquiry():
             'phone': s_row['phone'],
             'whatsapp': s_row['whatsapp']
         },
-        'message': f"Your enquiry has been delivered directly to {s_row['name']}! You can also call or WhatsApp them directly."
+        'message': f"Your enquiry has been delivered directly to {s_row['name']}! You can also call them directly."
     }), 201
 
 # -------------------------------------------------------------

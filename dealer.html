@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
   <title>CarZoo Partner — Showroom Owner & Dealer Console</title>
-  <meta name="description" content="Dedicated management console for verified second-hand car showroom owners. Upload pre-owned vehicles with smart photo compression, manage inventory, and respond to buyer phone and WhatsApp leads." />
+  <meta name="description" content="Dedicated management console for verified second-hand car showroom owners. Upload pre-owned vehicles with smart photo compression, manage inventory, and respond to buyer phone leads." />
   
   <!-- Mobile PWA Standalone Support -->
   <meta name="mobile-web-app-capable" content="yes" />
@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="/static/img/icon_showroom_192.png" />
 
   <!-- Favicon & Stylesheet -->
-  <link rel="icon" type="image/svg+xml" href="static/favicon.svg" />
+  <link rel="icon" type="image/png" href="static/img/icon_showroom_192.png" />
   <link rel="stylesheet" href="static/css/style.css" />
 </head>
 <body class="dealer-page">
@@ -29,29 +29,18 @@
       <!-- Brand Logo -->
       <a href="index.html" class="brand-link" title="CarZoo — Choose Role / Home">
         <img src="static/img/carzoo_logo.png" alt="CarZoo" class="brand-logo-img" />
-        <span class="brand-badge" style="background: #EFF6FF; border: 1px solid #BFDBFE; color: #1D4ED8; font-weight: 800;">
-          Dealer Console
-        </span>
       </a>
 
-      <!-- Actions -->
+      <!-- Actions (Language Switcher + Logout) -->
       <div class="header-actions">
-        <!-- Switch to Buyer App Button -->
-        <a href="buyer.html" class="btn-action-pill btn-switch-role" title="Switch to Car Buyer Marketplace">
-          <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9L2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>
-          <span>Buyer App</span>
+        <div class="cz-lang-switcher" data-no-translate="true" role="group" aria-label="Language">
+          <button type="button" class="cz-lang-btn active" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="cz-lang-btn" data-lang="ta" aria-pressed="false">தமிழ்</button>
+        </div>
+        <a href="index.html" class="btn-header-logout" title="Logout">
+          <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>Logout</span>
         </a>
-
-        <!-- Change Role / Welcome Page -->
-        <a href="index.html" class="btn-action-pill btn-switch-role" title="Change Role (Buyer / Seller)">
-          <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
-          <span>Role</span>
-        </a>
-
-        <span class="badge-pill badge-score desktop-only-action" style="font-size: 0.78rem;">
-          <svg class="cz-icon cz-icon-gold" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          Verified Partner Network
-        </span>
       </div>
     </div>
   </header>
@@ -153,8 +142,91 @@
   <script src="static/js/icons.js"></script>
   <script src="static/js/qr.js"></script>
   <script src="static/js/pwa.js"></script>
+  <script src="static/js/i18n.js"></script>
   <script src="static/js/mockData.js"></script>
   <script src="static/js/compress.js"></script>
   <script src="static/js/showroom.js"></script>
+  <script>
+    let backExitTimer = null;
+    let lastBackActionTime = 0;
+
+    function showAppToast(msg) {
+      let toast = document.getElementById('portal-toast');
+      if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'portal-toast';
+        toast.className = 'portal-toast';
+        document.body.appendChild(toast);
+      }
+      toast.innerHTML = msg;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    function handleAppBack() {
+      const now = Date.now();
+      if (now - lastBackActionTime < 320) return true;
+
+      const openModal = document.querySelector('.modal-overlay.open');
+      if (openModal) {
+        openModal.classList.remove('open');
+        lastBackActionTime = now;
+        return true;
+      }
+
+      if (window.showroomState && window.showroomState.activeTab && window.showroomState.activeTab !== 'inventory') {
+        window.showroomState.activeTab = 'inventory';
+        if (window.renderDashboard) window.renderDashboard();
+        lastBackActionTime = now;
+        return true;
+      }
+
+      window.location.href = '/';
+      lastBackActionTime = now;
+      return true;
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        if (!history.state || history.state.view !== 'root') {
+          history.replaceState({ view: 'root' }, '', window.location.pathname);
+          history.pushState({ view: 'buffer' }, '', window.location.pathname);
+        }
+      } catch(err) {}
+    });
+
+    window.addEventListener('popstate', (e) => {
+      const handled = handleAppBack();
+      if (handled) {
+        try { history.pushState({ view: 'buffer' }, '', window.location.pathname); } catch(err) {}
+      }
+    });
+
+    let touchStartX = 0, touchStartY = 0, touchStartTime = 0;
+    window.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length === 1) {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchStartTime = Date.now();
+      }
+    }, { passive: true });
+
+    window.addEventListener('touchend', (e) => {
+      if (e.changedTouches && e.changedTouches.length === 1) {
+        const deltaX = e.changedTouches[0].clientX - touchStartX;
+        const deltaY = Math.abs(e.changedTouches[0].clientY - touchStartY);
+        const deltaTime = Date.now() - touchStartTime;
+        if (touchStartX <= 50 && deltaX > 60 && deltaY < 60 && deltaTime < 650) {
+          handleAppBack();
+        }
+      }
+    }, { passive: true });
+
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+      window.Capacitor.Plugins.App.addListener('backButton', () => {
+        handleAppBack();
+      });
+    }
+  </script>
 </body>
 </html>
