@@ -673,7 +673,7 @@ function renderShowrooms() {
     return `
       <div class="showroom-card" data-showroom-id="${s.id}">
         <div class="showroom-card-banner">
-          <img class="showroom-banner-img" src="${s.image || 'https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=600&q=80'}" alt="${s.name}" />
+          <img class="showroom-banner-img" src="${s.image || 'https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=600&q=80'}" alt="${s.name}" />
           <img class="showroom-card-logo" src="${s.logo || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=100&q=80'}" alt="" />
         </div>
 
@@ -723,13 +723,23 @@ async function openVehicleDetailModal(carId) {
   const container = document.getElementById('detail-modal-dynamic-content');
   if (!modal || !container) return;
 
-  container.innerHTML = `<div style="text-align: center; padding: 40px; color: #4B5563;">Loading vehicle details...</div>`;
+  const dialog = modal.querySelector('.modal-dialog');
+  if (dialog) dialog.scrollTop = 0;
+  document.body.classList.add('cz-modal-open');
   modal.classList.add('open');
 
+  // Render instantly from cached state first if available, else show loading briefly
   let v = null;
+  const cachedRaw = state.vehicles.find((item) => item.id === carId);
+  if (!cachedRaw) {
+    container.innerHTML = `<div style="text-align: center; padding: 40px; color: #4B5563;">Loading vehicle details...</div>`;
+  }
 
   try {
-    const res = await fetch(`${API_BASE}/api/public/vehicles/${carId}`);
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 1800);
+    const res = await fetch(`${API_BASE}/api/public/vehicles/${carId}`, { signal: controller.signal });
+    clearTimeout(tid);
     if (res.ok) {
       const data = await res.json();
       v = data.vehicle;
@@ -739,18 +749,15 @@ async function openVehicleDetailModal(carId) {
   }
 
   // Fallback to local state
-  if (!v) {
-    const raw = state.vehicles.find((item) => item.id === carId);
-    if (raw) {
-      const shr = state.showrooms.find((s) => s.id === raw.showroomId) || {
-        name: raw.showroomName || 'Certified Dealer',
-        phone: raw.showroomPhone || '+91 98450 12345',
-        city: raw.showroomCity || 'India',
-        address: 'Verified Automotive Hub',
-        rating: 4.8
-      };
-      v = { ...raw, showroom: shr };
-    }
+  if (!v && cachedRaw) {
+    const shr = state.showrooms.find((s) => s.id === cachedRaw.showroomId) || {
+      name: cachedRaw.showroomName || 'Certified Dealer',
+      phone: cachedRaw.showroomPhone || '+91 98450 12345',
+      city: cachedRaw.showroomCity || 'India',
+      address: 'Verified Automotive Hub',
+      rating: 4.8
+    };
+    v = { ...cachedRaw, showroom: shr };
   }
 
   if (!v) {
@@ -870,7 +877,8 @@ async function openVehicleDetailModal(carId) {
 
           <!-- Lead Enquiry Form -->
           <div class="detail-enquiry-form-card" style="margin-top: 14px;">
-            <h4 style="font-family: var(--font-display); font-size: 0.98rem; color: #163459; margin-bottom: 4px;">Book Test Drive / Enquiry</h4>
+            <h4 style="font-family: var(--font-display); font-size: 0.98rem; color: #163459; margin-bottom: 4px;">Enquire</h4>
+            <div id="enq-submit-feedback" style="display:none; padding: 9px 12px; border-radius: 8px; font-size: 0.8rem; font-weight: 600; margin: 8px 0;"></div>
             <form id="public-enquiry-form">
               <div class="form-group" style="margin-bottom: 8px;">
                 <input type="text" id="enq-buyer-name" class="form-input" placeholder="Your Name *" value="${(state.buyerUser && state.buyerUser.name) ? state.buyerUser.name : ''}" required style="padding: 8px 12px; font-size: 0.8rem;" />
@@ -879,7 +887,7 @@ async function openVehicleDetailModal(carId) {
                 <input type="tel" id="enq-buyer-phone" class="form-input" placeholder="Mobile Phone Number *" value="${(state.buyerUser && state.buyerUser.phone) ? state.buyerUser.phone : ''}" required style="padding: 8px 12px; font-size: 0.8rem;" />
               </div>
               <div class="form-group" style="margin-bottom: 8px;">
-                <input type="text" id="enq-buyer-msg" class="form-input" placeholder="Message / Test drive preference (optional)" style="padding: 8px 12px; font-size: 0.8rem;" />
+                <input type="text" id="enq-buyer-msg" class="form-input" placeholder="Write your enquiry message (optional)" style="padding: 8px 12px; font-size: 0.8rem;" />
               </div>
               <button type="submit" class="btn-portal-primary" id="btn-submit-public-enq" style="width: 100%; padding: 10px; font-size: 0.82rem;">
                 <span>Send Enquiry to Dealer</span> →
@@ -901,20 +909,47 @@ async function openVehicleDetailModal(carId) {
     });
   });
 
+  // Ensure focused enquiry fields scroll cleanly into view above soft keyboard on mobile
+  container.querySelectorAll('#public-enquiry-form input').forEach((inp) => {
+    inp.addEventListener('focus', () => {
+      setTimeout(() => {
+        inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 260);
+    });
+  });
+
   // Wire Enquiry Form
   const enqForm = document.getElementById('public-enquiry-form');
   if (enqForm) {
     enqForm.onsubmit = async (e) => {
       e.preventDefault();
       const submitBtn = document.getElementById('btn-submit-public-enq');
-      if (submitBtn) submitBtn.disabled = true;
-
+      const fb = document.getElementById('enq-submit-feedback');
       const buyerName = document.getElementById('enq-buyer-name')?.value.trim() || '';
       const buyerPhone = document.getElementById('enq-buyer-phone')?.value.trim() || '';
       const message = document.getElementById('enq-buyer-msg')?.value.trim() || '';
       const buyerEmail = (state.buyerUser && state.buyerUser.email) ? state.buyerUser.email : '';
 
+      if (!buyerName || buyerPhone.replace(/\D/g, '').length < 10) {
+        if (fb) {
+          fb.style.display = 'block';
+          fb.style.background = '#FEF2F2';
+          fb.style.color = '#B91C1C';
+          fb.style.border = '1px solid #FECACA';
+          fb.textContent = 'Please enter your valid Name and 10-digit Mobile Number.';
+        }
+        return;
+      }
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Sending Enquiry...</span>';
+      }
+      if (fb) fb.style.display = 'none';
+
       try {
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 5000);
         const res = await fetch(`${API_BASE}/api/public/enquire`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -924,13 +959,22 @@ async function openVehicleDetailModal(carId) {
             buyer_phone: buyerPhone,
             buyer_email: buyerEmail,
             message: message
-          })
+          }),
+          signal: controller.signal
         });
+        clearTimeout(tid);
 
         const resData = await res.json();
         if (!res.ok) throw new Error(resData.error || 'Failed to submit enquiry');
-        alert(resData.message || 'Enquiry submitted successfully!');
-        enqForm.reset();
+        if (fb) {
+          fb.style.display = 'block';
+          fb.style.background = '#ECFDF5';
+          fb.style.color = '#047857';
+          fb.style.border = '1px solid #A7F3D0';
+          fb.textContent = resData.message || 'Enquiry sent directly to the showroom!';
+        }
+        const msgInput = document.getElementById('enq-buyer-msg');
+        if (msgInput) msgInput.value = '';
       } catch (err) {
         // Fallback: store locally for showroom inbox
         const newEnq = {
@@ -951,10 +995,20 @@ async function openVehicleDetailModal(carId) {
         existing.unshift(newEnq);
         localStorage.setItem(`carzoo_local_enq_${v.showroomId}`, JSON.stringify(existing));
 
-        alert(`Your enquiry for ${v.brand} ${v.model} has been delivered directly to ${showroomInfo.name}'s lead inbox!`);
-        enqForm.reset();
+        if (fb) {
+          fb.style.display = 'block';
+          fb.style.background = '#ECFDF5';
+          fb.style.color = '#047857';
+          fb.style.border = '1px solid #A7F3D0';
+          fb.textContent = `Enquiry saved for ${showroomInfo.name}!`;
+        }
+        const msgInput = document.getElementById('enq-buyer-msg');
+        if (msgInput) msgInput.value = '';
       } finally {
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = '<span>Send Enquiry to Dealer</span> →';
+        }
       }
     };
   }
@@ -999,6 +1053,7 @@ function switchBuyerTab(tabName) {
   const exploreSec = document.getElementById('buyer-tab-explore');
   const searchSec = document.getElementById('buyer-tab-search');
   const inspSec = document.getElementById('buyer-tab-inspection');
+  const profileSec = document.getElementById('buyer-tab-profile');
 
   state.activeTab = tabName || 'explore';
 
@@ -1008,6 +1063,7 @@ function switchBuyerTab(tabName) {
   if (exploreSec) exploreSec.style.display = 'none';
   if (searchSec) searchSec.style.display = 'none';
   if (inspSec) inspSec.style.display = 'none';
+  if (profileSec) profileSec.style.display = 'none';
 
   if (tabName === 'search') {
     state.filters.onlyWishlist = false;
@@ -1028,6 +1084,13 @@ function switchBuyerTab(tabName) {
     if (inspSec) inspSec.style.display = 'block';
     document.getElementById('mob-nav-inspection')?.classList.add('active');
     document.getElementById('desk-nav-inspection')?.classList.add('active');
+    window.scrollTo(0, 0);
+  } else if (tabName === 'profile') {
+    state.filters.onlyWishlist = false;
+    if (profileSec) profileSec.style.display = 'block';
+    document.getElementById('mob-nav-profile')?.classList.add('active');
+    document.getElementById('desk-nav-profile')?.classList.add('active');
+    renderBuyerProfile(true);
     window.scrollTo(0, 0);
   } else if (tabName === 'wishlist') {
     state.filters.onlyWishlist = true;
@@ -1242,8 +1305,9 @@ function attachGlobalEvents() {
   // Close Modals
   document.querySelectorAll('.modal-close-btn, .modal-overlay').forEach((btn) => {
     btn.addEventListener('click', (e) => {
-      if (e.target === btn || btn.classList.contains('modal-close-btn')) {
+      if (e.target === btn || btn.closest('.modal-close-btn')) {
         document.querySelectorAll('.modal-overlay').forEach((m) => m.classList.remove('open'));
+        document.body.classList.remove('cz-modal-open');
       }
     });
   });
@@ -1258,6 +1322,9 @@ function attachGlobalEvents() {
 
   document.getElementById('mob-nav-inspection')?.addEventListener('click', () => switchBuyerTab('inspection'));
   document.getElementById('desk-nav-inspection')?.addEventListener('click', () => switchBuyerTab('inspection'));
+
+  document.getElementById('mob-nav-profile')?.addEventListener('click', () => switchBuyerTab('profile'));
+  document.getElementById('desk-nav-profile')?.addEventListener('click', () => switchBuyerTab('profile'));
 
   document.getElementById('btn-inspection-browse-cars')?.addEventListener('click', () => switchBuyerTab('explore'));
 
@@ -1478,6 +1545,9 @@ function renderMarketplaceApp() {
   updateWishlistUI();
   updateCompareDrawer();
   updateActiveFiltersBadge();
+  if (state.activeTab === 'profile') {
+    renderBuyerProfile(true);
+  }
 }
 
 function renderBuyerAuthGate() {
@@ -1516,16 +1586,13 @@ let buyerLoginWired = false;
 
 function resetBuyerAuthUI() {
   clearBuyerAuthFeedback();
-  const pwLogin = document.getElementById('buyer-signin-password');
-  const pwSignup = document.getElementById('buyer-signup-password');
-  if (pwLogin) {
-    pwLogin.value = '';
-    pwLogin.type = 'password';
-  }
-  if (pwSignup) {
-    pwSignup.value = '';
-    pwSignup.type = 'password';
-  }
+  ['buyer-signin-password', 'buyer-signup-password', 'buyer-reset-password'].forEach((pid) => {
+    const inp = document.getElementById(pid);
+    if (inp) {
+      inp.value = '';
+      inp.type = 'password';
+    }
+  });
   const loginBtn = document.getElementById('btn-buyer-login-submit');
   if (loginBtn) {
     loginBtn.disabled = false;
@@ -1535,6 +1602,11 @@ function resetBuyerAuthUI() {
   if (signupBtn) {
     signupBtn.disabled = false;
     signupBtn.innerHTML = '<span>Create Account &amp; Continue</span><span>→</span>';
+  }
+  const resetBtn = document.getElementById('btn-buyer-reset-submit');
+  if (resetBtn) {
+    resetBtn.disabled = false;
+    resetBtn.innerHTML = '<span>Reset Password &amp; Login</span><span>→</span>';
   }
   switchBuyerAuthMode('login', false);
 }
@@ -1555,10 +1627,14 @@ function clearBuyerAuthFeedback() {
 
 function switchBuyerAuthMode(mode = 'login', keepFeedback = false) {
   const isSignup = mode === 'signup';
+  const isReset = mode === 'reset';
+  const isLogin = !isSignup && !isReset;
+
   const tabLogin = document.getElementById('tab-buyer-login');
   const tabSignup = document.getElementById('tab-buyer-signup');
   const loginForm = document.getElementById('buyer-login-form');
   const signupForm = document.getElementById('buyer-signup-form');
+  const resetForm = document.getElementById('buyer-reset-form');
   const titleEl = document.getElementById('buyer-auth-title');
   const subEl = document.getElementById('buyer-auth-sub');
 
@@ -1570,13 +1646,19 @@ function switchBuyerAuthMode(mode = 'login', keepFeedback = false) {
     tabSignup.classList.toggle('active', isSignup);
     tabSignup.setAttribute('aria-selected', String(isSignup));
   }
-  if (loginForm) loginForm.style.display = isSignup ? 'none' : 'flex';
+  if (loginForm) loginForm.style.display = isLogin ? 'flex' : 'none';
   if (signupForm) signupForm.style.display = isSignup ? 'flex' : 'none';
-  if (titleEl) titleEl.textContent = isSignup ? 'Buyer Sign Up' : 'Buyer Login';
+  if (resetForm) resetForm.style.display = isReset ? 'flex' : 'none';
+
+  if (titleEl) {
+    titleEl.textContent = isReset ? 'Reset Password' : (isSignup ? 'Buyer Sign Up' : 'Buyer Login');
+  }
   if (subEl) {
-    subEl.textContent = isSignup
-      ? 'Create your buyer account once — your details will be saved for faster logins.'
-      : 'Welcome back! Log in with your saved phone number or email to continue.';
+    subEl.textContent = isReset
+      ? 'Enter your registered phone number or email to set a new password.'
+      : (isSignup
+        ? 'Create your buyer account once — your details will be saved for faster logins.'
+        : 'Welcome back! Log in with your saved phone number or email to continue.');
   }
   if (!keepFeedback) clearBuyerAuthFeedback();
 }
@@ -1586,12 +1668,12 @@ function normalizePhoneDigits(raw) {
   return d.length > 10 ? d.slice(-10) : d;
 }
 
-async function fetchAuthJSON(url, payload, timeoutMs = 5500) {
+async function fetchAuthJSON(url, payload, timeoutMs = 5500, method = 'POST') {
   const controller = new AbortController();
   const tid = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
-      method: 'POST',
+      method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: controller.signal
@@ -1637,11 +1719,14 @@ function saveCachedBuyerAccount(buyer, password = '') {
 
 function completeBuyerAuthSuccess(buyerProfile) {
   state.buyerUser = buyerProfile;
+  state.buyerEnquiries = [];
+  buyerProfileEditing = false;
   try {
     localStorage.setItem('carzoo_buyer_user', JSON.stringify(buyerProfile));
   } catch (err) {}
   clearBuyerAuthFeedback();
   renderBuyerAuthGate();
+  switchBuyerTab('explore');
   loadMarketplaceData();
   window.scrollTo(0, 0);
 }
@@ -1666,6 +1751,17 @@ function wireBuyerLoginForm() {
     document.getElementById('buyer-signup-name')?.focus();
   });
   document.getElementById('btn-go-buyer-login')?.addEventListener('click', () => {
+    switchBuyerAuthMode('login');
+    document.getElementById('buyer-signin-identifier')?.focus();
+  });
+  document.getElementById('btn-go-buyer-reset')?.addEventListener('click', () => {
+    const idVal = document.getElementById('buyer-signin-identifier')?.value.trim() || '';
+    const resetIdEl = document.getElementById('buyer-reset-identifier');
+    if (resetIdEl && idVal) resetIdEl.value = idVal;
+    switchBuyerAuthMode('reset');
+    (idVal ? document.getElementById('buyer-reset-password') : resetIdEl)?.focus();
+  });
+  document.getElementById('btn-back-buyer-login')?.addEventListener('click', () => {
     switchBuyerAuthMode('login');
     document.getElementById('buyer-signin-identifier')?.focus();
   });
@@ -1830,9 +1926,11 @@ function wireBuyerLoginForm() {
           if (res.status === 409 || data.code === 'ALREADY_EXISTS') {
             const idIn = document.getElementById('buyer-signin-identifier');
             if (idIn) idIn.value = digits || email;
+            const pwIn = document.getElementById('buyer-signin-password');
+            if (pwIn) pwIn.value = '';
             switchBuyerAuthMode('login', true);
-            showBuyerAuthFeedback('Account already exists! Please log in with your password.', 'info');
-            document.getElementById('buyer-signin-password')?.focus();
+            showBuyerAuthFeedback('Account already exists! Please log in or tap Forgot Password.', 'info');
+            pwIn?.focus();
           } else {
             showBuyerAuthFeedback(data.error || 'Could not create account. Please check your details.');
           }
@@ -1859,6 +1957,79 @@ function wireBuyerLoginForm() {
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = '<span>Create Account &amp; Continue</span><span>→</span>';
+      }
+
+      if (buyerProfile && !handledError) {
+        completeBuyerAuthSuccess(buyerProfile);
+      }
+    });
+  }
+
+  const resetForm = document.getElementById('buyer-reset-form');
+  if (resetForm) {
+    resetForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearBuyerAuthFeedback();
+
+      const idEl = document.getElementById('buyer-reset-identifier');
+      const pwEl = document.getElementById('buyer-reset-password');
+
+      const identifier = (idEl?.value || '').trim();
+      const newPassword = (pwEl?.value || '').trim();
+      const btn = document.getElementById('btn-buyer-reset-submit');
+
+      const digits = normalizePhoneDigits(identifier);
+      if (!identifier || (!identifier.includes('@') && digits.length < 10)) {
+        showBuyerAuthFeedback('Please enter your registered 10-digit Phone Number or Email.');
+        idEl?.focus();
+        return;
+      }
+      if (newPassword.length < 4) {
+        showBuyerAuthFeedback('New password must be at least 4 characters long.');
+        pwEl?.focus();
+        return;
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>Updating password...</span>';
+      }
+
+      let buyerProfile = null;
+      let handledError = false;
+
+      try {
+        const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/reset-password`, {
+          identifier,
+          new_password: newPassword
+        });
+        if (res.ok && data && data.buyer) {
+          buyerProfile = data.buyer;
+          saveCachedBuyerAccount(buyerProfile, newPassword);
+        } else {
+          handledError = true;
+          showBuyerAuthFeedback(data.error || 'No registered buyer account found for that phone number or email.');
+        }
+      } catch (err) {
+        const accounts = getCachedBuyerAccounts();
+        const normEmail = identifier.toLowerCase();
+        const idx = accounts.findIndex((a) =>
+          (digits.length >= 10 && normalizePhoneDigits(a.phone) === digits) ||
+          (identifier.includes('@') && (a.email || '').trim().toLowerCase() === normEmail)
+        );
+        if (idx >= 0) {
+          accounts[idx].password = newPassword;
+          localStorage.setItem('carzoo_buyer_accounts', JSON.stringify(accounts));
+          buyerProfile = { id: accounts[idx].id, name: accounts[idx].name, phone: accounts[idx].phone, email: accounts[idx].email };
+        } else {
+          handledError = true;
+          showBuyerAuthFeedback('Could not reach server to reset password. Please check connection.');
+        }
+      }
+
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Reset Password &amp; Login</span><span>→</span>';
       }
 
       if (buyerProfile && !handledError) {
@@ -2037,10 +2208,373 @@ function initInspectionDistrictSelector() {
         localStorage.setItem('carzoo_buyer_district', state.selectedDistrict);
       } catch (err) {}
       renderInspectionTeam();
+      if (state.activeTab === 'profile') renderBuyerProfile(false);
     });
   }
   renderInspectionTeam();
 }
+
+// -------------------------------------------------------------
+// BUYER PROFILE VIEW & ACCOUNT MANAGEMENT
+// -------------------------------------------------------------
+function escapeProfileHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getBuyerInitials(name) {
+  const parts = String(name || 'B').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'B';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatBuyerMemberDate(iso) {
+  if (!iso) return 'Recently joined';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Recently joined';
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function getDistrictOptionMarkup(selectedVal) {
+  const srcSelect = document.getElementById('buyer-district-select');
+  if (!srcSelect) {
+    return `<option value="All"${selectedVal === 'All' ? ' selected' : ''}>All Districts</option>`;
+  }
+  return Array.from(srcSelect.options)
+    .map((opt) => {
+      const val = escapeProfileHtml(opt.value);
+      const label = opt.value === 'All' ? 'All Districts' : escapeProfileHtml(opt.textContent.trim());
+      const sel = opt.value === (selectedVal || 'All') ? ' selected' : '';
+      return `<option value="${val}"${sel}>${label}</option>`;
+    })
+    .join('');
+}
+
+let buyerProfileEditing = false;
+
+async function fetchBuyerProfileData() {
+  const user = state.buyerUser;
+  if (!user) return;
+  try {
+    const qs = new URLSearchParams();
+    if (user.id) qs.set('buyer_id', user.id);
+    if (user.phone) qs.set('phone', user.phone);
+    if (user.email) qs.set('email', user.email);
+    const res = await fetch(`${API_BASE}/api/buyer/profile?${qs.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.buyer) {
+      state.buyerUser = { ...user, ...data.buyer };
+      try {
+        localStorage.setItem('carzoo_buyer_user', JSON.stringify(state.buyerUser));
+      } catch (e) {}
+    }
+    if (data && Array.isArray(data.enquiries)) {
+      state.buyerEnquiries = data.enquiries;
+    }
+    if (state.activeTab === 'profile' && !buyerProfileEditing) {
+      renderBuyerProfile(false);
+    }
+  } catch (err) {
+    // Offline fallback uses locally cached buyerUser cleanly
+  }
+}
+
+function renderBuyerProfile(shouldFetch = false) {
+  const container = document.getElementById('buyer-profile-dynamic');
+  if (!container) return;
+
+  const user = state.buyerUser || {};
+  const name = user.name || 'CarZoo Buyer';
+  const phone = user.phone || 'Not added';
+  const email = user.email || 'Not added';
+  const buyerId = user.id || 'LOCAL-BUYER';
+  const distVal = state.selectedDistrict || 'All';
+  const distDisplay = distVal === 'All' ? 'All Districts' : distVal;
+  const memberSince = formatBuyerMemberDate(user.created_at);
+  const savedCount = Array.isArray(state.wishlist) ? state.wishlist.length : 0;
+  const compareCount = Array.isArray(state.compareList) ? state.compareList.length : 0;
+  const enquiries = Array.isArray(state.buyerEnquiries) ? state.buyerEnquiries : [];
+
+  const enquiriesHtml = enquiries.length === 0
+    ? `
+      <div class="bp-empty-enquiries">
+        <p>No enquiries sent yet.</p>
+        <button type="button" id="btn-bp-browse-cars" class="btn-portal-primary bp-btn-compact">
+          <span>Browse Cars</span>
+          <span>→</span>
+        </button>
+      </div>
+    `
+    : `<div class="bp-enquiries-list">
+        ${enquiries.map((enq) => {
+          const status = enq.status || 'New';
+          const statusCls = status === 'Closed' ? 'closed' : (status === 'Contacted' ? 'contacted' : 'new');
+          return `
+            <div class="bp-enquiry-item">
+              <div class="bp-enquiry-top">
+                <div>
+                  <div class="bp-enquiry-car">${escapeProfileHtml(enq.vehicle_title || 'Inspected Vehicle')}</div>
+                  <div class="bp-enquiry-showroom">${escapeProfileHtml(enq.showroom_name || 'Verified Showroom')}${enq.showroom_city ? ` • ${escapeProfileHtml(enq.showroom_city)}` : ''}</div>
+                </div>
+                <span class="bp-status-pill ${statusCls}">${escapeProfileHtml(status)}</span>
+              </div>
+              ${enq.message ? `<div class="bp-enquiry-msg">${escapeProfileHtml(enq.message)}</div>` : ''}
+              <div class="bp-enquiry-meta">
+                <span>${formatBuyerMemberDate(enq.created_at)}</span>
+                <div class="bp-enquiry-actions">
+                  ${enq.vehicle_id ? `<button type="button" class="bp-mini-btn" data-bp-view-car="${escapeProfileHtml(enq.vehicle_id)}">View Details</button>` : ''}
+                  ${enq.showroom_phone ? `<a href="tel:${escapeProfileHtml(enq.showroom_phone)}" class="bp-mini-btn primary">Call</a>` : ''}
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>`;
+
+  container.innerHTML = `
+    <div class="bp-wrap">
+      <!-- Top Identity Card -->
+      <div class="bp-card bp-hero-card">
+        <div class="bp-hero-head">
+          <div class="bp-identity-row">
+            <div class="bp-avatar" aria-hidden="true">${escapeProfileHtml(getBuyerInitials(name))}</div>
+            <div class="bp-identity-meta">
+              <div class="bp-badge-row">
+                <span class="bp-verified-badge">Verified Buyer</span>
+                <span class="bp-id-pill">${escapeProfileHtml(buyerId)}</span>
+              </div>
+              <h2 class="bp-name">${escapeProfileHtml(name)}</h2>
+              <p class="bp-subline">${escapeProfileHtml(phone)} • ${escapeProfileHtml(email)}</p>
+            </div>
+          </div>
+
+          <div class="bp-head-actions">
+            <button type="button" id="btn-bp-toggle-edit" class="bp-btn-outline">
+              <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <span>${buyerProfileEditing ? 'Cancel' : 'Edit Profile'}</span>
+            </button>
+            <button type="button" id="btn-bp-logout" class="bp-btn-danger-soft">
+              <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              <span>Logout</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="bp-feedback" class="buyer-auth-feedback" role="alert" style="margin-top: 12px;"></div>
+
+        <!-- Inline Profile Editor -->
+        <form id="bp-edit-form" class="bp-edit-form" style="display: ${buyerProfileEditing ? 'grid' : 'none'};" novalidate>
+          <div class="bp-field">
+            <label class="form-label" for="bp-edit-name">Full Name *</label>
+            <input type="text" id="bp-edit-name" class="form-input" value="${escapeProfileHtml(name)}" required />
+          </div>
+          <div class="bp-field">
+            <label class="form-label" for="bp-edit-phone">Registered Phone *</label>
+            <input type="tel" id="bp-edit-phone" class="form-input" value="${escapeProfileHtml(user.phone || '')}" required />
+          </div>
+          <div class="bp-field">
+            <label class="form-label" for="bp-edit-email">Email Address *</label>
+            <input type="email" id="bp-edit-email" class="form-input" value="${escapeProfileHtml(user.email || '')}" required />
+          </div>
+          <div class="bp-field">
+            <label class="form-label" for="bp-edit-district">Preferred District</label>
+            <select id="bp-edit-district" class="form-input">${getDistrictOptionMarkup(distVal)}</select>
+          </div>
+          <div class="bp-edit-actions">
+            <button type="submit" id="btn-bp-save" class="btn-portal-primary bp-btn-compact">
+              <span>Save Profile</span>
+              <span>→</span>
+            </button>
+            <button type="button" id="btn-bp-cancel" class="bp-btn-outline">Cancel</button>
+          </div>
+        </form>
+
+        <!-- Details Summary Grid -->
+        <div class="bp-details-grid" style="display: ${buyerProfileEditing ? 'none' : 'grid'};">
+          <div class="bp-detail-tile">
+            <div class="bp-detail-label">Account ID</div>
+            <div class="bp-detail-val">${escapeProfileHtml(buyerId)}</div>
+          </div>
+          <div class="bp-detail-tile">
+            <div class="bp-detail-label">Registered Phone</div>
+            <div class="bp-detail-val">${escapeProfileHtml(phone)}</div>
+          </div>
+          <div class="bp-detail-tile">
+            <div class="bp-detail-label">Email Address</div>
+            <div class="bp-detail-val">${escapeProfileHtml(email)}</div>
+          </div>
+          <div class="bp-detail-tile">
+            <div class="bp-detail-label">Preferred District</div>
+            <div class="bp-detail-val">${escapeProfileHtml(distDisplay)}</div>
+          </div>
+          <div class="bp-detail-tile">
+            <div class="bp-detail-label">Member Since</div>
+            <div class="bp-detail-val">${escapeProfileHtml(memberSince)}</div>
+          </div>
+          <div class="bp-detail-tile">
+            <div class="bp-detail-label">Account Status</div>
+            <div class="bp-detail-val bp-status-active">Active</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Stats Row -->
+      <div class="bp-stats-grid">
+        <button type="button" id="bp-stat-wishlist" class="bp-stat-card">
+          <div class="bp-stat-num">${savedCount}</div>
+          <div class="bp-stat-lbl">Saved Cars</div>
+        </button>
+        <button type="button" id="bp-stat-compare" class="bp-stat-card">
+          <div class="bp-stat-num">${compareCount}</div>
+          <div class="bp-stat-lbl">Compare List</div>
+        </button>
+        <div class="bp-stat-card static">
+          <div class="bp-stat-num">${enquiries.length}</div>
+          <div class="bp-stat-lbl">My Enquiries</div>
+        </div>
+      </div>
+
+      <!-- Recent Enquiries History -->
+      <div class="bp-card">
+        <div class="bp-section-head">
+          <h3 class="bp-section-title">Recent Enquiries</h3>
+          <button type="button" id="btn-bp-view-wishlist" class="bp-link-btn">View Saved Cars</button>
+        </div>
+        ${enquiriesHtml}
+      </div>
+    </div>
+  `;
+
+  wireBuyerProfileEvents();
+  if (shouldFetch) {
+    fetchBuyerProfileData();
+  }
+}
+
+function wireBuyerProfileEvents() {
+  document.getElementById('btn-bp-toggle-edit')?.addEventListener('click', () => {
+    buyerProfileEditing = !buyerProfileEditing;
+    renderBuyerProfile(false);
+  });
+
+  document.getElementById('btn-bp-cancel')?.addEventListener('click', () => {
+    buyerProfileEditing = false;
+    renderBuyerProfile(false);
+  });
+
+  document.getElementById('btn-bp-logout')?.addEventListener('click', () => {
+    const unifiedWelcome = document.getElementById('view-welcome');
+    if (unifiedWelcome) {
+      document.querySelector('#view-buyer .btn-header-logout')?.click();
+    } else {
+      try {
+        localStorage.removeItem('carzoo_buyer_user');
+      } catch (e) {}
+      state.buyerUser = null;
+      buyerProfileEditing = false;
+      renderBuyerAuthGate();
+    }
+  });
+
+  document.getElementById('bp-stat-wishlist')?.addEventListener('click', () => switchBuyerTab('wishlist'));
+  document.getElementById('btn-bp-view-wishlist')?.addEventListener('click', () => switchBuyerTab('wishlist'));
+  document.getElementById('btn-bp-browse-cars')?.addEventListener('click', () => switchBuyerTab('explore'));
+
+  document.getElementById('bp-stat-compare')?.addEventListener('click', () => {
+    if (state.compareList && state.compareList.length > 0) {
+      openCompareModal();
+    } else {
+      switchBuyerTab('explore');
+    }
+  });
+
+  document.querySelectorAll('[data-bp-view-car]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const carId = btn.getAttribute('data-bp-view-car');
+      if (carId && typeof openVehicleModal === 'function') {
+        openVehicleModal(carId);
+      }
+    });
+  });
+
+  document.getElementById('bp-edit-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById('bp-feedback');
+    const showFb = (msg, type = 'error') => {
+      if (!fb) return;
+      fb.textContent = msg;
+      fb.className = `buyer-auth-feedback ${type === 'info' ? 'info' : 'error'}`;
+    };
+
+    const name = (document.getElementById('bp-edit-name')?.value || '').trim();
+    const phoneRaw = (document.getElementById('bp-edit-phone')?.value || '').trim();
+    const email = (document.getElementById('bp-edit-email')?.value || '').trim().toLowerCase();
+    const district = (document.getElementById('bp-edit-district')?.value || 'All');
+    const digits = normalizePhoneDigits(phoneRaw);
+
+    if (!name || digits.length < 10 || !email.includes('@') || !email.split('@').pop().includes('.')) {
+      showFb('Please enter your full name, valid 10-digit phone number, and email.');
+      return;
+    }
+
+    const saveBtn = document.getElementById('btn-bp-save');
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = '<span>Saving...</span>';
+    }
+
+    let updatedBuyer = { ...(state.buyerUser || {}), name, phone: digits, email };
+    try {
+      const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/profile`, {
+        buyer_id: state.buyerUser?.id || '',
+        name,
+        phone: digits,
+        email
+      }, 5500, 'PUT');
+      if (!res.ok) {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.innerHTML = '<span>Save Profile</span><span>→</span>';
+        }
+        showFb((data && data.error) || 'Could not update profile.');
+        return;
+      }
+      if (data && data.buyer) {
+        updatedBuyer = { ...updatedBuyer, ...data.buyer };
+      }
+    } catch (err) {
+      // Offline/local fallback saves cleanly to localStorage
+    }
+
+    state.buyerUser = updatedBuyer;
+    state.selectedDistrict = district;
+    try {
+      localStorage.setItem('carzoo_buyer_user', JSON.stringify(updatedBuyer));
+      localStorage.setItem('carzoo_buyer_district', district);
+    } catch (err) {}
+    saveCachedBuyerAccount(updatedBuyer, '');
+
+    const topSelect = document.getElementById('buyer-district-select');
+    if (topSelect) topSelect.value = district;
+    renderInspectionTeam();
+
+    buyerProfileEditing = false;
+    renderBuyerProfile(false);
+    const updatedFb = document.getElementById('bp-feedback');
+    if (updatedFb) {
+      updatedFb.textContent = 'Profile updated successfully.';
+      updatedFb.className = 'buyer-auth-feedback info';
+    }
+  });
+}
+
+window.renderBuyerProfile = renderBuyerProfile;
 
 function initBuyerApp() {
   wireBuyerLoginForm();

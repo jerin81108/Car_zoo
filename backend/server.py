@@ -151,7 +151,7 @@ def init_db():
                 340,
                 1,
                 "https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=400&q=80",
-                "https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=800&q=80",
+                "https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=800&q=80",
                 datetime.utcnow().isoformat()
             ),
             (
@@ -326,7 +326,7 @@ def init_db():
                 json.dumps(["4WD with Low Range", "Electronic Diff Lock", "Ventilated Front Seats", "7 Airbags", "JBL Premium Audio", "Power Tailgate"]),
                 json.dumps([
                     "https://images.unsplash.com/photo-1519641471654-76ce0107ad1b?auto=format&fit=crop&w=1000&q=80",
-                    "https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=1000&q=80"
+                    "https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=1000&q=80"
                 ]),
                 "Available",
                 96,
@@ -426,7 +426,7 @@ def init_db():
                 json.dumps(["Burmester 3D Sound", "Panoramic Glass Sunroof", "64-Colour Ambient Lights", "9G-TRONIC Transmission", "Digital Cockpit", "Active Parking Assist"]),
                 json.dumps([
                     "https://images.unsplash.com/photo-1617814076367-b759c7d7e738?auto=format&fit=crop&w=1000&q=80",
-                    "https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=1000&q=80"
+                    "https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=1000&q=80"
                 ]),
                 "Available",
                 99,
@@ -475,7 +475,7 @@ def init_db():
                 "Fully loaded Kia Seltos GT-Line with Bose 8-speaker audio, heads-up display HUD, 360-degree surround camera, ventilated seats, air purifier with perfume dispenser, and UVO connected car suite.",
                 json.dumps(["Bose 8-Speaker Audio", "Heads-Up Display", "360-Degree Surround Camera", "Ventilated Seats", "Air Purifier", "UVO Connected Car"]),
                 json.dumps([
-                    "https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=1000&q=80",
+                    "https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=1000&q=80",
                     "https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=1000&q=80"
                 ]),
                 "Available",
@@ -537,6 +537,33 @@ def init_db():
         INSERT INTO vehicles (id, showroom_id, brand, model, variant, year, price, km_driven, fuel, transmission, owners, color, reg_number, engine_cc, description, features_json, images_json, status, inspection_score, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """, seed_cars)
+
+    # Showroom Subscriptions table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS showroom_subscriptions (
+        showroom_id TEXT PRIMARY KEY,
+        plan_code TEXT NOT NULL DEFAULT 'pro',
+        plan_name TEXT NOT NULL DEFAULT 'CarZoo Pro Partner',
+        billing_cycle TEXT NOT NULL DEFAULT 'Annual',
+        price_inr INTEGER NOT NULL DEFAULT 14999,
+        max_listings INTEGER NOT NULL DEFAULT 50,
+        status TEXT NOT NULL DEFAULT 'Active',
+        started_at TEXT,
+        renews_at TEXT,
+        updated_at TEXT,
+        FOREIGN KEY (showroom_id) REFERENCES showrooms(id)
+    );
+    """)
+    cursor.execute("SELECT id FROM showrooms;")
+    for s_row in cursor.fetchall():
+        cursor.execute("SELECT showroom_id FROM showroom_subscriptions WHERE showroom_id = ?;", (s_row['id'],))
+        if not cursor.fetchone():
+            now_iso = datetime.utcnow().isoformat()
+            renews_iso = f"{datetime.utcnow().year + 1}-{datetime.utcnow().month:02d}-{min(datetime.utcnow().day, 28):02d}"
+            cursor.execute("""
+            INSERT INTO showroom_subscriptions (showroom_id, plan_code, plan_name, billing_cycle, price_inr, max_listings, status, started_at, renews_at, updated_at)
+            VALUES (?, 'pro', 'CarZoo Pro Partner', 'Annual', 14999, 50, 'Active', ?, ?, ?);
+            """, (s_row['id'], now_iso[:10], renews_iso, now_iso))
 
     conn.commit()
     conn.close()
@@ -1400,6 +1427,277 @@ def buyer_login():
             'email': row['email']
         }
     })
+
+
+@app.route('/api/buyer/reset-password', methods=['POST'])
+def buyer_reset_password():
+    data = request.get_json() or {}
+    identifier = (data.get('identifier') or data.get('phone') or data.get('email') or '').strip()
+    email_alt = (data.get('email') or '').strip()
+    new_password = (data.get('new_password') or '').strip()
+
+    if not identifier:
+        return jsonify({'error': 'Please enter your registered phone number or email address.'}), 400
+    if len(new_password) < 4:
+        return jsonify({'error': 'New password must be at least 4 characters long.'}), 400
+
+    id_digits = normalize_buyer_phone(identifier)
+    conn = get_db()
+    cursor = conn.cursor()
+    row = None
+
+    if '@' in identifier:
+        cursor.execute("SELECT * FROM buyers WHERE LOWER(TRIM(email)) = LOWER(?);", (identifier,))
+        row = cursor.fetchone()
+    if not row and len(id_digits) >= 10:
+        cursor.execute("SELECT * FROM buyers;")
+        for candidate in cursor.fetchall():
+            if normalize_buyer_phone(candidate['phone']) == id_digits:
+                row = candidate
+                break
+    if not row and email_alt and '@' in email_alt:
+        cursor.execute("SELECT * FROM buyers WHERE LOWER(TRIM(email)) = LOWER(?);", (email_alt,))
+        row = cursor.fetchone()
+
+    if not row:
+        conn.close()
+        return jsonify({'error': 'No registered buyer account found for that phone number or email.'}), 404
+
+    now = datetime.utcnow().isoformat()
+    cursor.execute(
+        "UPDATE buyers SET password_hash = ?, last_login_at = ? WHERE id = ?;",
+        (hash_password(new_password), now, row['id'])
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'buyer': {
+            'id': row['id'],
+            'name': row['name'],
+            'phone': row['phone'],
+            'email': row['email']
+        }
+    })
+
+
+def _find_buyer_row(cursor, buyer_id='', phone='', email=''):
+    """Locate a buyer record by id, normalized 10-digit phone, or trimmed lowercase email."""
+    if buyer_id:
+        cursor.execute("SELECT * FROM buyers WHERE id = ?;", (buyer_id.strip(),))
+        row = cursor.fetchone()
+        if row:
+            return row
+    digits = normalize_buyer_phone(phone)
+    if len(digits) >= 10:
+        cursor.execute("SELECT * FROM buyers;")
+        for candidate in cursor.fetchall():
+            if normalize_buyer_phone(candidate['phone']) == digits:
+                return candidate
+    if email and '@' in email:
+        cursor.execute("SELECT * FROM buyers WHERE LOWER(TRIM(email)) = LOWER(?);", (email.strip(),))
+        return cursor.fetchone()
+    return None
+
+
+@app.route('/api/buyer/profile', methods=['GET', 'PUT'])
+def buyer_profile():
+    conn = get_db()
+    cursor = conn.cursor()
+
+    if request.method == 'GET':
+        buyer_id = (request.args.get('buyer_id') or '').strip()
+        phone = (request.args.get('phone') or '').strip()
+        email = (request.args.get('email') or '').strip()
+
+        row = _find_buyer_row(cursor, buyer_id=buyer_id, phone=phone, email=email)
+        lookup_phone = normalize_buyer_phone(row['phone'] if row else phone)
+        lookup_email = (row['email'] if row else email).strip().lower()
+
+        cursor.execute("""
+            SELECT e.id, e.vehicle_id, e.showroom_id, e.buyer_name, e.buyer_phone,
+                   e.buyer_email, e.preferred_date, e.message, e.status, e.created_at,
+                   v.brand AS vehicle_brand, v.model AS vehicle_model, v.year AS vehicle_year,
+                   v.price AS vehicle_price,
+                   s.name AS showroom_name, s.phone AS showroom_phone, s.city AS showroom_city
+            FROM enquiries e
+            LEFT JOIN vehicles v ON e.vehicle_id = v.id
+            LEFT JOIN showrooms s ON e.showroom_id = s.id
+            ORDER BY e.created_at DESC
+            LIMIT 100;
+        """)
+        enquiries = []
+        for erow in cursor.fetchall():
+            ephone = normalize_buyer_phone(erow['buyer_phone'] or '')
+            eemail = (erow['buyer_email'] or '').strip().lower()
+            phone_match = bool(lookup_phone and len(lookup_phone) >= 10 and ephone == lookup_phone)
+            email_match = bool(lookup_email and '@' in lookup_email and eemail == lookup_email)
+            if not (phone_match or email_match):
+                continue
+            v_title = ' '.join(
+                str(x) for x in [erow['vehicle_year'] or '', erow['vehicle_brand'] or '', erow['vehicle_model'] or ''] if x
+            ).strip()
+            enquiries.append({
+                'id': erow['id'],
+                'vehicle_id': erow['vehicle_id'],
+                'vehicle_title': v_title or erow['vehicle_id'],
+                'vehicle_price': erow['vehicle_price'],
+                'showroom_id': erow['showroom_id'],
+                'showroom_name': erow['showroom_name'] or 'Verified Showroom',
+                'showroom_phone': erow['showroom_phone'] or '',
+                'showroom_city': erow['showroom_city'] or '',
+                'preferred_date': erow['preferred_date'] or '',
+                'message': erow['message'] or '',
+                'status': erow['status'] or 'New',
+                'created_at': erow['created_at'] or ''
+            })
+            if len(enquiries) >= 25:
+                break
+
+        buyer_payload = None
+        if row:
+            buyer_payload = {
+                'id': row['id'],
+                'name': row['name'],
+                'phone': row['phone'],
+                'email': row['email'],
+                'created_at': row['created_at'] or '',
+                'last_login_at': row['last_login_at'] or ''
+            }
+        conn.close()
+        return jsonify({'success': True, 'buyer': buyer_payload, 'enquiries': enquiries})
+
+    # PUT: Update buyer profile details
+    data = request.get_json() or {}
+    buyer_id = (data.get('buyer_id') or data.get('id') or '').strip()
+    name = (data.get('name') or '').strip()
+    phone = (data.get('phone') or '').strip()
+    email = (data.get('email') or '').strip().lower()
+
+    digits = normalize_buyer_phone(phone)
+    if not name or len(digits) < 10 or '@' not in email or '.' not in email.split('@')[-1]:
+        conn.close()
+        return jsonify({'error': 'Please provide a valid full name, 10-digit phone number, and email address.'}), 400
+
+    row = _find_buyer_row(cursor, buyer_id=buyer_id, phone=digits, email=email)
+    if not row:
+        conn.close()
+        return jsonify({'error': 'Buyer account not found.'}), 404
+
+    cursor.execute("SELECT id, phone, email FROM buyers WHERE id != ?;", (row['id'],))
+    for other in cursor.fetchall():
+        if normalize_buyer_phone(other['phone']) == digits or (other['email'] or '').strip().lower() == email:
+            conn.close()
+            return jsonify({'error': 'Another account already uses that phone number or email address.'}), 409
+
+    cursor.execute(
+        "UPDATE buyers SET name = ?, phone = ?, email = ? WHERE id = ?;",
+        (name, digits, email, row['id'])
+    )
+    conn.commit()
+    cursor.execute("SELECT id, name, phone, email, created_at, last_login_at FROM buyers WHERE id = ?;", (row['id'],))
+    updated = cursor.fetchone()
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'buyer': {
+            'id': updated['id'],
+            'name': updated['name'],
+            'phone': updated['phone'],
+            'email': updated['email'],
+            'created_at': updated['created_at'] or '',
+            'last_login_at': updated['last_login_at'] or ''
+        }
+    })
+
+
+SUBSCRIPTION_PLANS = {
+    'starter': {
+        'plan_code': 'starter',
+        'plan_name': 'Starter Showroom',
+        'billing_cycle': 'Monthly',
+        'price_inr': 1999,
+        'max_listings': 10
+    },
+    'pro': {
+        'plan_code': 'pro',
+        'plan_name': 'CarZoo Pro Partner',
+        'billing_cycle': 'Annual',
+        'price_inr': 14999,
+        'max_listings': 50
+    },
+    'enterprise': {
+        'plan_code': 'enterprise',
+        'plan_name': 'Enterprise Multi-Hub',
+        'billing_cycle': 'Annual',
+        'price_inr': 34999,
+        'max_listings': 250
+    }
+}
+
+
+@app.route('/api/showroom/subscription', methods=['GET', 'POST'])
+def showroom_subscription():
+    if request.method == 'GET':
+        showroom_id = request.args.get('showroom_id')
+        if not showroom_id:
+            return jsonify({'error': 'showroom_id is required'}), 400
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM showroom_subscriptions WHERE showroom_id = ?;", (showroom_id,))
+        row = cursor.fetchone()
+        if not row:
+            now_iso = datetime.utcnow().isoformat()
+            renews_iso = f"{datetime.utcnow().year + 1}-{datetime.utcnow().month:02d}-{min(datetime.utcnow().day, 28):02d}"
+            cursor.execute("""
+            INSERT INTO showroom_subscriptions (showroom_id, plan_code, plan_name, billing_cycle, price_inr, max_listings, status, started_at, renews_at, updated_at)
+            VALUES (?, 'pro', 'CarZoo Pro Partner', 'Annual', 14999, 50, 'Active', ?, ?, ?);
+            """, (showroom_id, now_iso[:10], renews_iso, now_iso))
+            conn.commit()
+            cursor.execute("SELECT * FROM showroom_subscriptions WHERE showroom_id = ?;", (showroom_id,))
+            row = cursor.fetchone()
+        conn.close()
+        return jsonify({'success': True, 'subscription': dict(row), 'plans': list(SUBSCRIPTION_PLANS.values())})
+
+    data = request.get_json() or {}
+    showroom_id = data.get('showroom_id')
+    plan_code = (data.get('plan_code') or '').strip().lower()
+    if not showroom_id or plan_code not in SUBSCRIPTION_PLANS:
+        return jsonify({'error': 'Valid showroom_id and plan_code are required.'}), 400
+
+    plan = SUBSCRIPTION_PLANS[plan_code]
+    now = datetime.utcnow()
+    now_iso = now.isoformat()
+    if plan['billing_cycle'] == 'Monthly':
+        next_m = (now.month % 12) + 1
+        next_y = now.year + (1 if now.month == 12 else 0)
+        renews_iso = f"{next_y}-{next_m:02d}-{min(now.day, 28):02d}"
+    else:
+        renews_iso = f"{now.year + 1}-{now.month:02d}-{min(now.day, 28):02d}"
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT INTO showroom_subscriptions (showroom_id, plan_code, plan_name, billing_cycle, price_inr, max_listings, status, started_at, renews_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'Active', ?, ?, ?)
+    ON CONFLICT(showroom_id) DO UPDATE SET
+        plan_code = excluded.plan_code,
+        plan_name = excluded.plan_name,
+        billing_cycle = excluded.billing_cycle,
+        price_inr = excluded.price_inr,
+        max_listings = excluded.max_listings,
+        status = 'Active',
+        started_at = excluded.started_at,
+        renews_at = excluded.renews_at,
+        updated_at = excluded.updated_at;
+    """, (showroom_id, plan['plan_code'], plan['plan_name'], plan['billing_cycle'], plan['price_inr'], plan['max_listings'], now_iso[:10], renews_iso, now_iso))
+    conn.commit()
+    cursor.execute("SELECT * FROM showroom_subscriptions WHERE showroom_id = ?;", (showroom_id,))
+    updated = dict(cursor.fetchone())
+    conn.close()
+    return jsonify({'success': True, 'subscription': updated, 'message': f"Subscribed to {plan['plan_name']} successfully!"})
 
 
 @app.route('/api/public/enquire', methods=['POST'])

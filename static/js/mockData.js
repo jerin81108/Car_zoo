@@ -17,7 +17,7 @@ window.CARZOO_MOCK_SHOWROOMS = [
     reviewsCount: 340,
     verified: true,
     logo: "https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=400&q=80",
-    image: "https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=800&q=80"
+    image: "https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=800&q=80"
   },
   {
     id: "SHR-MUM-02",
@@ -189,7 +189,7 @@ window.CARZOO_MOCK_VEHICLES = [
     features: ["4WD with Low Range", "Electronic Diff Lock", "Ventilated Front Seats", "7 Airbags", "JBL Premium Audio"],
     images: [
       "https://images.unsplash.com/photo-1519641471654-76ce0107ad1b?auto=format&fit=crop&w=1000&q=80",
-      "https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=1000&q=80"
+      "https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=1000&q=80"
     ],
     status: "Available",
     inspectionScore: 96

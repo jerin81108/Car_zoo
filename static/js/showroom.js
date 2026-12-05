@@ -26,7 +26,9 @@ const showroomState = {
   showroom: JSON.parse(localStorage.getItem('carzoo_showroom_data') || 'null'),
   inventory: [],
   enquiries: [],
-  activeTab: 'inventory', // 'inventory' | 'add-car' | 'enquiries'
+  subscription: null,
+  plans: [],
+  activeTab: 'inventory', // 'inventory' | 'add-car' | 'enquiries' | 'subscription' | 'profile'
   editingVehicleId: null,
   uploadedPhotos: [],
   isOffline: false
@@ -86,7 +88,7 @@ async function loginShowroom(showroom_id, password) {
     renderShowroomApp();
     loadDashboardData();
   } catch (err) {
-    const isNetworkErr = err.name === 'TypeError' || (err.message && err.message.toLowerCase().includes('fetch'));
+    const isNetworkErr = err.name === 'AbortError' || err.name === 'TypeError' || (err.message && err.message.toLowerCase().includes('fetch'));
 
     if (isNetworkErr) {
       console.warn('Backend server offline. Checking verified demo showroom credentials...');
@@ -108,7 +110,13 @@ async function loginShowroom(showroom_id, password) {
 
       showConnectionHelpModal(showroom_id);
     } else {
-      alert(err.message || 'Authentication failed. Please verify Showroom ID and Password.');
+      const fb = document.getElementById('showroom-login-feedback');
+      if (fb) {
+        fb.textContent = err.message || 'Authentication failed. Please verify Showroom ID and Password.';
+        fb.className = 'buyer-auth-feedback error';
+      } else {
+        alert(err.message || 'Authentication failed. Please verify Showroom ID and Password.');
+      }
     }
   }
 }
@@ -182,9 +190,10 @@ async function loadDashboardData() {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 2500);
 
-    const [invRes, enqRes] = await Promise.all([
+    const [invRes, enqRes, subRes] = await Promise.all([
       fetch(`${API_BASE}/api/showroom/inventory?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal }),
-      fetch(`${API_BASE}/api/showroom/enquiries?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal })
+      fetch(`${API_BASE}/api/showroom/enquiries?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal }),
+      fetch(`${API_BASE}/api/showroom/subscription?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal }).catch(() => ({ ok: false }))
     ]);
     clearTimeout(timeoutId);
 
@@ -196,6 +205,11 @@ async function loadDashboardData() {
     const enqData = await enqRes.json();
     showroomState.inventory = invData.vehicles || [];
     showroomState.enquiries = enqData.enquiries || [];
+    if (subRes && subRes.ok) {
+      const subData = await subRes.json();
+      showroomState.subscription = subData.subscription || null;
+      showroomState.plans = subData.plans || [];
+    }
     showroomState.isOffline = false;
   } catch (err) {
     console.warn('Backend server offline. Loading mock showroom inventory & enquiries...', err);
@@ -210,6 +224,20 @@ async function loadDashboardData() {
     const localEnqs = JSON.parse(localStorage.getItem(`carzoo_local_enq_${showroomState.showroom.id}`) || '[]');
     const mockEnqs = (window.CARZOO_MOCK_ENQUIRIES || []).filter(e => e.showroomId === showroomState.showroom.id);
     showroomState.enquiries = [...localEnqs, ...mockEnqs];
+
+    // Offline subscription fallback
+    const localSub = JSON.parse(localStorage.getItem(`carzoo_local_sub_${showroomState.showroom.id}`) || 'null');
+    showroomState.subscription = localSub || {
+      showroom_id: showroomState.showroom.id,
+      plan_code: 'pro',
+      plan_name: 'CarZoo Pro Partner',
+      billing_cycle: 'Annual',
+      price_inr: 14999,
+      max_listings: 50,
+      status: 'Active',
+      started_at: '2026-01-01',
+      renews_at: '2027-01-01'
+    };
   }
 
   renderDashboard();
@@ -283,7 +311,9 @@ function renderLoginView(container) {
         </div>
       </div>
 
-      <form id="showroom-login-form" class="portal-form">
+      <div id="showroom-login-feedback" class="buyer-auth-feedback" role="alert"></div>
+
+      <form id="showroom-login-form" class="portal-form" novalidate>
         <div class="form-group">
           <label class="form-label">Showroom Partner ID</label>
           <input type="text" id="login-showroom-id" class="form-input" placeholder="e.g. SHR-BLR-01" required autocomplete="username" />
@@ -291,7 +321,12 @@ function renderLoginView(container) {
 
         <div class="form-group">
           <label class="form-label">Password</label>
-          <input type="password" id="login-showroom-password" class="form-input" placeholder="••••••••" required autocomplete="current-password" />
+          <div class="buyer-password-wrap">
+            <input type="password" id="login-showroom-password" class="form-input" placeholder="••••••••" required autocomplete="current-password" />
+            <button type="button" id="btn-toggle-showroom-pw" class="btn-toggle-password" aria-label="Show password">
+              <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
         </div>
 
         <button type="submit" class="btn-portal-primary" id="btn-portal-login-submit">
@@ -309,11 +344,28 @@ function renderLoginView(container) {
     </div>
   `;
 
+  document.getElementById('btn-toggle-showroom-pw')?.addEventListener('click', (e) => {
+    const inp = document.getElementById('login-showroom-password');
+    if (!inp) return;
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    e.currentTarget.style.color = show ? '#163459' : '#64748B';
+  });
+
   // Login form handler
   document.getElementById('showroom-login-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    const fb = document.getElementById('showroom-login-feedback');
+    if (fb) fb.className = 'buyer-auth-feedback';
     const id = document.getElementById('login-showroom-id').value.trim();
     const pwd = document.getElementById('login-showroom-password').value.trim();
+    if (!id || !pwd) {
+      if (fb) {
+        fb.textContent = 'Please enter your Showroom Partner ID and Password.';
+        fb.className = 'buyer-auth-feedback error';
+      }
+      return;
+    }
     loginShowroom(id, pwd);
   });
 
@@ -419,6 +471,9 @@ function renderDashboard() {
       <button class="portal-tab-btn ${showroomState.activeTab === 'enquiries' ? 'active' : ''}" data-tab="enquiries">
         <span class="portal-tab-content">${(window.CZIcons ? CZIcons.inbox('cz-icon-sm') : '')} <span>Leads (${showroomState.enquiries.length})</span></span>
       </button>
+      <button class="portal-tab-btn ${showroomState.activeTab === 'subscription' ? 'active' : ''}" data-tab="subscription">
+        <span class="portal-tab-content">${(window.CZIcons ? CZIcons.shieldCheck('cz-icon-sm') : '')} <span>Plan</span></span>
+      </button>
       <button class="portal-tab-btn ${showroomState.activeTab === 'profile' ? 'active' : ''}" data-tab="profile">
         <span class="portal-tab-content">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} <span>Profile</span></span>
       </button>
@@ -473,9 +528,141 @@ function renderDashboard() {
     renderTabAddCar(contentEl);
   } else if (showroomState.activeTab === 'enquiries') {
     renderTabEnquiries(contentEl);
+  } else if (showroomState.activeTab === 'subscription') {
+    renderTabSubscription(contentEl);
   } else if (showroomState.activeTab === 'profile') {
     renderTabProfile(contentEl);
   }
+}
+
+// -------------------------------------------------------------
+// TAB: DEALER SUBSCRIPTION & PLAN DETAILS
+// -------------------------------------------------------------
+function renderTabSubscription(container) {
+  const s = showroomState.showroom || {};
+  const sub = showroomState.subscription || {
+    plan_code: 'pro',
+    plan_name: 'CarZoo Pro Partner',
+    billing_cycle: 'Annual',
+    price_inr: 14999,
+    max_listings: 50,
+    status: 'Active',
+    started_at: '2026-01-01',
+    renews_at: '2027-01-01'
+  };
+  const usedListings = showroomState.inventory.length;
+  const maxListings = sub.max_listings || 50;
+  const usagePct = Math.min(100, Math.round((usedListings / maxListings) * 100));
+
+  const plans = (showroomState.plans && showroomState.plans.length) ? showroomState.plans : [
+    { plan_code: 'starter', plan_name: 'Starter Showroom', billing_cycle: 'Monthly', price_inr: 1999, max_listings: 10 },
+    { plan_code: 'pro', plan_name: 'CarZoo Pro Partner', billing_cycle: 'Annual', price_inr: 14999, max_listings: 50 },
+    { plan_code: 'enterprise', plan_name: 'Enterprise Multi-Hub', billing_cycle: 'Annual', price_inr: 34999, max_listings: 250 }
+  ];
+
+  container.innerHTML = `
+    <div class="add-car-card">
+      <div class="subscription-hero-card">
+        <div class="subscription-hero-top">
+          <div>
+            <span class="badge-pill badge-dealer-verified" style="background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #047857; font-size: 0.72rem; font-weight: 800; padding: 3px 10px; border-radius: 999px;">
+              ${sub.status || 'Active'}
+            </span>
+            <h2 style="font-family: var(--font-display); font-size: 1.45rem; color: #163459; margin: 8px 0 4px;">${sub.plan_name}</h2>
+            <p style="font-size: 0.84rem; color: #475569; margin: 0;">Dealership Partner Subscription • ${s.name || ''} (${s.id || ''})</p>
+          </div>
+          <div class="subscription-price-tag">
+            <div style="font-size: 1.45rem; font-weight: 900; color: #E2253E;">₹${Number(sub.price_inr || 14999).toLocaleString('en-IN')}</div>
+            <div style="font-size: 0.76rem; font-weight: 700; color: #64748B;">${sub.billing_cycle || 'Annual'}</div>
+          </div>
+        </div>
+
+        <div class="subscription-meta-grid">
+          <div class="sub-meta-box">
+            <div class="sub-meta-label">Billing Cycle</div>
+            <div class="sub-meta-value">${sub.billing_cycle || 'Annual'}</div>
+          </div>
+          <div class="sub-meta-box">
+            <div class="sub-meta-label">Renewal Date</div>
+            <div class="sub-meta-value">${sub.renews_at || '2027-01-01'}</div>
+          </div>
+          <div class="sub-meta-box">
+            <div class="sub-meta-label">Brokerage Fee</div>
+            <div class="sub-meta-value">0% Zero Commission</div>
+          </div>
+        </div>
+
+        <div class="subscription-usage-box">
+          <div style="display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 700; color: #163459; margin-bottom: 6px;">
+            <span>Listing Quota</span>
+            <span>${usedListings} / ${maxListings}</span>
+          </div>
+          <div class="sub-usage-bar-track">
+            <div class="sub-usage-bar-fill" style="width: ${usagePct}%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-section-title" style="margin-top: 24px;">Included Partner Benefits</div>
+      <div class="sub-benefits-grid">
+        <div class="sub-benefit-pill">${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '✓')} <span>Verified Showroom Badge</span></div>
+        <div class="sub-benefit-pill">${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '✓')} <span>Direct Buyer Phone Leads</span></div>
+        <div class="sub-benefit-pill">${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '✓')} <span>200+ Point Inspection Priority</span></div>
+        <div class="sub-benefit-pill">${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '✓')} <span>Unlimited Buyer Enquiries</span></div>
+      </div>
+
+      <div class="form-section-title" style="margin-top: 26px;">Choose / Upgrade Plan</div>
+      <div class="subscription-plans-grid">
+        ${plans.map((p) => {
+          const isCurrent = p.plan_code === sub.plan_code;
+          return `
+            <div class="sub-plan-card ${isCurrent ? 'is-current' : ''}">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                <h3 style="font-size: 1.02rem; font-weight: 800; color: #163459; margin: 0;">${p.plan_name}</h3>
+                ${isCurrent ? '<span class="sub-current-pill">Current Plan</span>' : ''}
+              </div>
+              <div style="margin: 10px 0 6px; font-size: 1.35rem; font-weight: 900; color: #E2253E;">₹${Number(p.price_inr).toLocaleString('en-IN')}</div>
+              <div style="font-size: 0.78rem; color: #64748B; margin-bottom: 12px;">${p.billing_cycle} • Up to ${p.max_listings} Cars</div>
+              <button type="button" class="btn-portal-primary btn-select-sub-plan" data-plan="${p.plan_code}" ${isCurrent ? 'disabled' : ''} style="width: 100%; padding: 9px 12px; font-size: 0.82rem; opacity: ${isCurrent ? '0.65' : '1'};">
+                <span>${isCurrent ? 'Active Plan' : 'Activate Plan'}</span>
+              </button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+
+  container.querySelectorAll('.btn-select-sub-plan').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const planCode = btn.getAttribute('data-plan');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${API_BASE}/api/showroom/subscription`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ showroom_id: s.id, plan_code: planCode })
+        });
+        const data = await res.json();
+        if (res.ok && data.subscription) {
+          showroomState.subscription = data.subscription;
+          localStorage.setItem(`carzoo_local_sub_${s.id}`, JSON.stringify(data.subscription));
+          showToast(data.message || 'Subscription plan updated!');
+          renderDashboard();
+          return;
+        }
+      } catch (err) {}
+
+      const picked = plans.find((x) => x.plan_code === planCode);
+      if (picked) {
+        const offlineSub = { ...sub, ...picked, status: 'Active' };
+        showroomState.subscription = offlineSub;
+        localStorage.setItem(`carzoo_local_sub_${s.id}`, JSON.stringify(offlineSub));
+        showToast(`Subscribed to ${picked.plan_name}!`);
+        renderDashboard();
+      }
+    });
+  });
 }
 
 // -------------------------------------------------------------
@@ -1104,7 +1291,7 @@ function renderTabProfile(container) {
   if (!s) return;
 
   const currentLogo = s.logo_url || s.logo || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=120&q=80';
-  const currentBanner = s.image_url || s.image || 'https://images.unsplash.com/photo-1562141961-b5d1855d7f1d?auto=format&fit=crop&w=800&q=80';
+  const currentBanner = s.image_url || s.image || 'https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=800&q=80';
 
   container.innerHTML = `
     <div class="add-car-card">
