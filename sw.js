@@ -3,7 +3,7 @@
  * Enables standalone fullscreen mobile app installation on Android and iOS.
  */
 
-const CACHE_NAME = 'carzoo-pwa-v7';
+const CACHE_NAME = 'carzoo-pwa-v8';
 const PRECACHE_ASSETS = [
   '/',
   '/buyer',
@@ -11,6 +11,7 @@ const PRECACHE_ASSETS = [
   '/static/css/style.css',
   '/static/js/i18n.js',
   '/static/js/icons.js',
+  '/static/js/firebase-auth.js',
   '/static/js/buyer.js',
   '/static/js/showroom.js',
   '/static/js/compress.js',

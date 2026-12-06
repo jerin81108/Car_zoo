@@ -5567,9 +5567,9 @@ body {
 }
 
 .buyer-auth-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
   background: #F1F5F9;
   padding: 4px;
   border-radius: 12px;
@@ -5577,14 +5577,18 @@ body {
 }
 
 .buyer-auth-tab {
+  flex: 1 1 0;
+  min-width: 0;
   border: none;
   background: transparent;
   color: #475569;
-  font-size: 0.92rem;
+  font-size: 0.84rem;
   font-weight: 600;
-  padding: 10px 12px;
+  padding: 10px 8px;
   border-radius: 9px;
   cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
   transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
 
@@ -6201,7 +6205,7 @@ body {
 
 .subscription-plans-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 

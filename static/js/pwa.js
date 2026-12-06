@@ -54,8 +54,9 @@
         const bar = document.createElement('div');
         bar.id = 'cz-update-banner';
         bar.style.cssText = 'position:fixed;bottom:70px;left:12px;right:12px;background:#163459;color:#fff;padding:12px 14px;border-radius:12px;z-index:99998;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 6px 24px rgba(0,0,0,0.28);font-size:0.8rem;';
+        const esc = (v) => (window.CZSanitize ? window.CZSanitize.escapeHtml(v) : String(v ?? ''));
         bar.innerHTML = `
-          <div><strong>CarZoo Update v${info.versionName}</strong><div style="font-size:0.72rem;color:#CBD5E1;">Tap to update installed app cleanly</div></div>
+          <div><strong>CarZoo Update v${esc(info.versionName)}</strong><div style="font-size:0.72rem;color:#CBD5E1;">Tap to update installed app cleanly</div></div>
           <div style="display:flex;gap:8px;align-items:center;">
             <button type="button" id="btn-cz-do-update" style="background:#E2253E;color:#fff;border:none;border-radius:8px;padding:7px 12px;font-weight:800;font-size:0.76rem;cursor:pointer;">Update</button>
             <button type="button" id="btn-cz-dismiss-update" style="background:transparent;color:#CBD5E1;border:none;font-size:1.1rem;cursor:pointer;">&times;</button>
@@ -196,8 +197,9 @@
     const wifiIp = window.CARZOO_SERVER_IP || '10.214.25.198';
     const targetHost = isLocalhost ? wifiIp : host;
     
-    const buyerUrl = `${window.location.protocol}//${targetHost}:${port}/people`;
-    const showroomUrl = `${window.location.protocol}//${targetHost}:${port}/dealer`;
+    const esc = (v) => (window.CZSanitize ? window.CZSanitize.escapeHtml(v) : String(v ?? ''));
+    const buyerUrl = `${window.location.protocol}//${esc(targetHost)}:${esc(port)}/people`;
+    const showroomUrl = `${window.location.protocol}//${esc(targetHost)}:${esc(port)}/dealer`;
 
     const modal = document.createElement('div');
     modal.id = 'cz-mobile-connect-modal';

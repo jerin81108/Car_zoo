@@ -21,6 +21,10 @@ var isAndroidApp = window.isAndroidApp;
 var storedApi = window.storedApi;
 var API_BASE = window.API_BASE;
 
+const escHtml = (v) => (window.CZSanitize ? window.CZSanitize.escapeHtml(v) : String(v == null ? '' : v));
+const safeUrl = (u, fb = '') => (window.CZSanitize ? window.CZSanitize.safeUrl(u, fb) : (u || fb));
+const safeTel = (p) => (window.CZSanitize ? window.CZSanitize.safeTel(p) : String(p || ''));
+
 const showroomState = {
   token: localStorage.getItem('carzoo_showroom_token') || null,
   showroom: JSON.parse(localStorage.getItem('carzoo_showroom_data') || 'null'),
@@ -33,6 +37,18 @@ const showroomState = {
   uploadedPhotos: [],
   isOffline: false
 };
+
+async function getShowroomAuthHeaders(extra = {}) {
+  const headers = { ...extra };
+  let token = showroomState.token || localStorage.getItem('carzoo_showroom_token') || '';
+  if (!token && window.CZFirebase) {
+    token = await window.CZFirebase.getFreshIdToken().catch(() => '');
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 // Utilities
 function formatPrice(price) {
@@ -50,7 +66,7 @@ function formatDate(isoStr) {
 function showToast(msg) {
   const toast = document.getElementById('portal-toast');
   if (!toast) return;
-  toast.innerHTML = msg;
+  toast.textContent = String(msg || '').replace(/<[^>]*>/g, '').trim();
   toast.classList.add('show');
   setTimeout(() => toast.classList.remove('show'), 3500);
 }
@@ -58,10 +74,18 @@ function showToast(msg) {
 // -------------------------------------------------------------
 // AUTHENTICATION
 // -------------------------------------------------------------
+function setShowroomLoginFeedback(message, type = 'error') {
+  const fb = document.getElementById('showroom-login-feedback');
+  if (fb) {
+    fb.textContent = message;
+    fb.className = `buyer-auth-feedback ${type === 'info' ? 'info' : 'error'}`;
+  }
+}
+
 async function loginShowroom(showroom_id, password) {
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
 
     const res = await fetch(`${API_BASE}/api/showroom/login`, {
       method: 'POST',
@@ -84,41 +108,43 @@ async function loginShowroom(showroom_id, password) {
     localStorage.setItem('carzoo_showroom_token', data.token);
     localStorage.setItem('carzoo_showroom_data', JSON.stringify(data.showroom));
 
-    showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Welcome, ${data.showroom.name}!`);
+    showToast(`Welcome, ${data.showroom.name}!`);
     renderShowroomApp();
     loadDashboardData();
   } catch (err) {
     const isNetworkErr = err.name === 'AbortError' || err.name === 'TypeError' || (err.message && err.message.toLowerCase().includes('fetch'));
 
     if (isNetworkErr) {
-      console.warn('Backend server offline. Checking verified demo showroom credentials...');
-      const mockList = window.CARZOO_MOCK_SHOWROOMS || [];
-      const matched = mockList.find(s => s.id.toLowerCase() === showroom_id.toLowerCase().trim());
-
-      if (matched && password === 'password123') {
-        showroomState.token = `mock-token-${matched.id}`;
-        showroomState.showroom = matched;
-        showroomState.isOffline = true;
-        localStorage.setItem('carzoo_showroom_token', showroomState.token);
-        localStorage.setItem('carzoo_showroom_data', JSON.stringify(matched));
-
-        showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Logged in as ${matched.name} (Preview Mode)`);
-        renderShowroomApp();
-        loadDashboardData();
-        return;
-      }
-
       showConnectionHelpModal(showroom_id);
     } else {
-      const fb = document.getElementById('showroom-login-feedback');
-      if (fb) {
-        fb.textContent = err.message || 'Authentication failed. Please verify Showroom ID and Password.';
-        fb.className = 'buyer-auth-feedback error';
-      } else {
-        alert(err.message || 'Authentication failed. Please verify Showroom ID and Password.');
-      }
+      setShowroomLoginFeedback(err.message || 'Authentication failed. Please verify Showroom ID and Password.');
     }
   }
+}
+
+async function loginShowroomWithFirebase(idToken, linkCreds = {}) {
+  const res = await fetch(`${API_BASE}/api/auth/firebase/showroom`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`
+    },
+    body: JSON.stringify({ id_token: idToken, ...linkCreds })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || 'Showroom verification failed.');
+    err.code = data.code;
+    throw err;
+  }
+  showroomState.token = data.token;
+  showroomState.showroom = data.showroom;
+  showroomState.isOffline = false;
+  localStorage.setItem('carzoo_showroom_token', data.token);
+  localStorage.setItem('carzoo_showroom_data', JSON.stringify(data.showroom));
+  showToast(`Verified & logged in as ${data.showroom.name}!`);
+  renderShowroomApp();
+  loadDashboardData();
 }
 
 function showConnectionHelpModal(attemptedId) {
@@ -141,7 +167,7 @@ function showConnectionHelpModal(attemptedId) {
 
       <div style="font-size: 0.86rem; color: #374151; line-height: 1.6; margin-bottom: 20px;">
         <p style="margin-bottom: 12px;">
-          The browser could not reach <code>${API_BASE || 'http://127.0.0.1:5000'}/api/showroom/login</code>. This happens when the Python backend (<code>server.py</code>) is not yet running.
+          The browser could not reach <code>${escHtml(API_BASE || 'http://127.0.0.1:5000')}/api/showroom/login</code>. Start the Python backend server to authenticate securely.
         </p>
 
         <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: var(--radius-sm); padding: 14px 16px; margin-bottom: 14px;">
@@ -151,11 +177,6 @@ function showConnectionHelpModal(attemptedId) {
             <li>Visit <strong style="color: #EA580C;">http://127.0.0.1:5000/dealer</strong> in your browser.</li>
           </ol>
         </div>
-
-        <p style="color: var(--text-muted); font-size: 0.82rem; display: flex; align-items: center; gap: 6px;">
-          ${(window.CZIcons ? CZIcons.lightbulb('cz-icon-sm cz-icon-gold') : '')}
-          <span><em>Tip: You can also click any of the <strong>5 verified demo dealership buttons</strong> on the login page (with password: <code>password123</code>) to preview the console immediately without waiting!</em></span>
-        </p>
       </div>
 
       <button class="btn-portal-primary" style="width: 100%;" onclick="document.getElementById('connection-help-modal')?.remove()">
@@ -167,6 +188,13 @@ function showConnectionHelpModal(attemptedId) {
 }
 
 function logoutShowroom() {
+  const tok = showroomState.token || localStorage.getItem('carzoo_showroom_token') || '';
+  if (tok) {
+    fetch(`${API_BASE}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok}` }
+    }).catch(() => {});
+  }
   showroomState.token = null;
   showroomState.showroom = null;
   showroomState.inventory = [];
@@ -175,6 +203,7 @@ function logoutShowroom() {
   showroomState.isOffline = false;
   localStorage.removeItem('carzoo_showroom_token');
   localStorage.removeItem('carzoo_showroom_data');
+  if (window.CZFirebase) window.CZFirebase.signOut();
   const mobDock = document.getElementById('showroom-mobile-dock');
   if (mobDock) mobDock.style.display = 'none';
   renderShowroomApp();
@@ -188,14 +217,24 @@ async function loadDashboardData() {
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const authHeaders = await getShowroomAuthHeaders();
+    if (!authHeaders.Authorization) {
+      logoutShowroom();
+      return;
+    }
 
     const [invRes, enqRes, subRes] = await Promise.all([
-      fetch(`${API_BASE}/api/showroom/inventory?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal }),
-      fetch(`${API_BASE}/api/showroom/enquiries?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal }),
-      fetch(`${API_BASE}/api/showroom/subscription?showroom_id=${showroomState.showroom.id}`, { signal: controller.signal }).catch(() => ({ ok: false }))
+      fetch(`${API_BASE}/api/showroom/inventory`, { headers: authHeaders, signal: controller.signal }),
+      fetch(`${API_BASE}/api/showroom/enquiries`, { headers: authHeaders, signal: controller.signal }),
+      fetch(`${API_BASE}/api/showroom/subscription`, { headers: authHeaders, signal: controller.signal }).catch(() => ({ ok: false }))
     ]);
     clearTimeout(timeoutId);
+
+    if (invRes.status === 401 || invRes.status === 403 || enqRes.status === 401 || enqRes.status === 403) {
+      logoutShowroom();
+      return;
+    }
 
     if (!invRes.ok || !enqRes.ok) {
       throw new Error('Showroom API offline or returned non-200');
@@ -229,11 +268,11 @@ async function loadDashboardData() {
     const localSub = JSON.parse(localStorage.getItem(`carzoo_local_sub_${showroomState.showroom.id}`) || 'null');
     showroomState.subscription = localSub || {
       showroom_id: showroomState.showroom.id,
-      plan_code: 'pro',
-      plan_name: 'CarZoo Pro Partner',
-      billing_cycle: 'Annual',
-      price_inr: 14999,
-      max_listings: 50,
+      plan_code: 'yearly',
+      plan_name: 'Yearly Plan',
+      billing_cycle: 'Yearly',
+      price_inr: 1500,
+      max_listings: 250,
       status: 'Active',
       started_at: '2026-01-01',
       renews_at: '2027-01-01'
@@ -266,6 +305,10 @@ function renderLoginView(container) {
   if (mobDock) mobDock.style.display = 'none';
   document.body.classList.remove('has-bottom-dock');
 
+  if (window.CZFirebase) {
+    window.CZFirebase.init().catch(() => {});
+  }
+
   container.innerHTML = `
     <div class="portal-login-card">
       <div class="portal-login-header">
@@ -274,7 +317,7 @@ function renderLoginView(container) {
         </div>
         <h2 class="portal-login-title">Showroom Partner Login</h2>
         <p class="portal-login-sub">
-          Authorized console for pre-vetted second-hand car showrooms. Upload vehicle inventory, manage prices, and respond directly to buyer phone calls and leads.
+          Authorized console for pre-vetted second-hand car showrooms. Authenticate via Showroom ID or Firebase Email / Phone OTP verification.
         </p>
       </div>
 
@@ -282,37 +325,20 @@ function renderLoginView(container) {
       <div class="portal-security-notice">
         <span style="display: inline-flex; align-items: center;">${(window.CZIcons ? CZIcons.lock('cz-icon-gold') : '')}</span>
         <div>
-          <strong>Anti-Fraud Security Policy:</strong> Access requires a pre-audited Showroom ID issued by CarZoo. This prevents fake dealerships or phantom cars from ever appearing on the marketplace.
+          <strong>Anti-Fraud Security Policy:</strong> Access requires a pre-audited Showroom ID issued by CarZoo and verified dealer credentials.
         </div>
       </div>
 
-      <!-- Quick Demo Credentials Picker -->
-      <div class="quick-credentials-box">
-        <div class="quick-cred-label" style="display: flex; align-items: center; gap: 6px;">
-          ${(window.CZIcons ? CZIcons.zap('cz-icon-sm cz-icon-gold') : '')}
-          <span>Click to autofill verified demo showroom login:</span>
-        </div>
-        <div class="quick-cred-pills">
-          <button type="button" class="cred-pill" data-id="SHR-BLR-01" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
-            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} Bengaluru (Heritage Luxury)
-          </button>
-          <button type="button" class="cred-pill" data-id="SHR-MUM-02" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
-            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} Mumbai (Apex Pre-Owned)
-          </button>
-          <button type="button" class="cred-pill" data-id="SHR-DEL-03" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
-            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} New Delhi (Capital Auto)
-          </button>
-          <button type="button" class="cred-pill" data-id="SHR-CHN-04" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
-            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} Chennai (Kavveri Motors)
-          </button>
-          <button type="button" class="cred-pill" data-id="SHR-HYD-05" data-pass="password123" style="display: inline-flex; align-items: center; gap: 5px;">
-            ${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} Hyderabad (Deccan Autocraft)
-          </button>
-        </div>
+      <!-- Auth Mode Tabs -->
+      <div class="buyer-auth-tabs" role="tablist" aria-label="Showroom Authentication Mode">
+        <button type="button" id="tab-shr-id" class="buyer-auth-tab active" role="tab" aria-selected="true">Showroom ID</button>
+        <button type="button" id="tab-shr-email" class="buyer-auth-tab" role="tab" aria-selected="false">Firebase Email</button>
+        <button type="button" id="tab-shr-otp" class="buyer-auth-tab" role="tab" aria-selected="false">Phone OTP</button>
       </div>
 
       <div id="showroom-login-feedback" class="buyer-auth-feedback" role="alert"></div>
 
+      <!-- Mode 1: Showroom ID + Password -->
       <form id="showroom-login-form" class="portal-form" novalidate>
         <div class="form-group">
           <label class="form-label">Showroom Partner ID</label>
@@ -335,6 +361,55 @@ function renderLoginView(container) {
         </button>
       </form>
 
+      <!-- Mode 2: Firebase Verified Email Login (+ Optional 1-Time Link) -->
+      <form id="showroom-fb-email-form" class="portal-form" style="display: none;" novalidate>
+        <div class="form-group">
+          <label class="form-label">Verified Dealership Email *</label>
+          <input type="email" id="shr-fb-email" class="form-input" placeholder="concierge@heritageluxury.in" required autocomplete="email" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Firebase Account Password *</label>
+          <input type="password" id="shr-fb-password" class="form-input" placeholder="Enter your Firebase password" required autocomplete="current-password" />
+        </div>
+        <div id="shr-fb-link-fields" style="display: none;">
+          <div class="form-group">
+            <label class="form-label">Showroom Partner ID (First-time link) *</label>
+            <input type="text" id="shr-link-id" class="form-input" placeholder="e.g. SHR-BLR-01" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Showroom Password *</label>
+            <input type="password" id="shr-link-pass" class="form-input" placeholder="Issued showroom password" />
+          </div>
+        </div>
+        <button type="submit" class="btn-portal-primary" id="btn-shr-fb-email-submit">
+          <span>Verify Email &amp; Sign In</span>
+          <span>→</span>
+        </button>
+      </form>
+
+      <!-- Mode 3: Firebase Phone OTP Verification -->
+      <form id="showroom-fb-otp-form" class="portal-form" style="display: none;" novalidate>
+        <div class="form-group">
+          <label class="form-label">Dealership Phone Number *</label>
+          <input type="tel" id="shr-otp-phone" class="form-input" placeholder="e.g. 98450 12345 or +919845012345" required autocomplete="tel" />
+        </div>
+        <div id="showroom-recaptcha-container"></div>
+        <button type="button" id="btn-shr-send-otp" class="btn-portal-primary" style="width: 100%; margin-bottom: 10px;">
+          <span>Send 6-Digit OTP</span>
+          <span>→</span>
+        </button>
+        <div id="shr-otp-code-wrap" style="display: none;">
+          <div class="form-group">
+            <label class="form-label">Enter 6-Digit OTP *</label>
+            <input type="text" id="shr-otp-code" class="form-input" inputmode="numeric" maxlength="6" placeholder="123456" />
+          </div>
+          <button type="submit" class="btn-portal-primary" id="btn-shr-verify-otp" style="width: 100%;">
+            <span>Verify OTP &amp; Enter Console</span>
+            <span>→</span>
+          </button>
+        </div>
+      </form>
+
       <div class="portal-login-footer">
         <div>Want to register your second-hand showroom?</div>
         <button type="button" id="btn-open-onboarding" class="btn-link-gold">
@@ -344,6 +419,25 @@ function renderLoginView(container) {
     </div>
   `;
 
+  const switchShowroomAuthTab = (mode) => {
+    setShowroomLoginFeedback('', 'error');
+    const fb = document.getElementById('showroom-login-feedback');
+    if (fb) fb.className = 'buyer-auth-feedback';
+    const fId = document.getElementById('showroom-login-form');
+    const fEmail = document.getElementById('showroom-fb-email-form');
+    const fOtp = document.getElementById('showroom-fb-otp-form');
+    document.getElementById('tab-shr-id')?.classList.toggle('active', mode === 'id');
+    document.getElementById('tab-shr-email')?.classList.toggle('active', mode === 'email');
+    document.getElementById('tab-shr-otp')?.classList.toggle('active', mode === 'otp');
+    if (fId) fId.style.display = mode === 'id' ? 'flex' : 'none';
+    if (fEmail) fEmail.style.display = mode === 'email' ? 'flex' : 'none';
+    if (fOtp) fOtp.style.display = mode === 'otp' ? 'flex' : 'none';
+  };
+
+  document.getElementById('tab-shr-id')?.addEventListener('click', () => switchShowroomAuthTab('id'));
+  document.getElementById('tab-shr-email')?.addEventListener('click', () => switchShowroomAuthTab('email'));
+  document.getElementById('tab-shr-otp')?.addEventListener('click', () => switchShowroomAuthTab('otp'));
+
   document.getElementById('btn-toggle-showroom-pw')?.addEventListener('click', (e) => {
     const inp = document.getElementById('login-showroom-password');
     if (!inp) return;
@@ -352,7 +446,7 @@ function renderLoginView(container) {
     e.currentTarget.style.color = show ? '#163459' : '#64748B';
   });
 
-  // Login form handler
+  // Login form handler (Showroom ID + Password)
   document.getElementById('showroom-login-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const fb = document.getElementById('showroom-login-feedback');
@@ -360,22 +454,78 @@ function renderLoginView(container) {
     const id = document.getElementById('login-showroom-id').value.trim();
     const pwd = document.getElementById('login-showroom-password').value.trim();
     if (!id || !pwd) {
-      if (fb) {
-        fb.textContent = 'Please enter your Showroom Partner ID and Password.';
-        fb.className = 'buyer-auth-feedback error';
-      }
+      setShowroomLoginFeedback('Please enter your Showroom Partner ID and Password.');
       return;
     }
     loginShowroom(id, pwd);
   });
 
-  // Demo credential pills
-  container.querySelectorAll('.cred-pill').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.getElementById('login-showroom-id').value = btn.getAttribute('data-id');
-      document.getElementById('login-showroom-password').value = btn.getAttribute('data-pass');
-      document.getElementById('btn-portal-login-submit')?.focus();
-    });
+  // Firebase Email Login (+ optional 1-time showroom link)
+  document.getElementById('showroom-fb-email-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = (document.getElementById('shr-fb-email')?.value || '').trim();
+    const pwd = (document.getElementById('shr-fb-password')?.value || '').trim();
+    const linkId = (document.getElementById('shr-link-id')?.value || '').trim();
+    const linkPass = (document.getElementById('shr-link-pass')?.value || '').trim();
+    if (!email || !pwd) {
+      setShowroomLoginFeedback('Enter your dealership email and Firebase password.');
+      return;
+    }
+    try {
+      await window.CZFirebase.init();
+      if (!window.CZFirebase.isConfigured()) {
+        setShowroomLoginFeedback('Firebase Web SDK is not configured yet. Add Web App config in backend/firebase-web-config.json.');
+        return;
+      }
+      const fbRes = await window.CZFirebase.signInWithEmail(email, pwd);
+      if (!fbRes.emailVerified) {
+        await window.CZFirebase.resendVerificationEmail().catch(() => {});
+        setShowroomLoginFeedback('Your dealership email is not verified yet. A Firebase verification link was sent to your inbox.', 'info');
+        return;
+      }
+      await loginShowroomWithFirebase(fbRes.idToken, linkId && linkPass ? { showroom_id: linkId, password: linkPass } : {});
+    } catch (err) {
+      if (err.code === 'SHOWROOM_LINK_REQUIRED') {
+        const linkBox = document.getElementById('shr-fb-link-fields');
+        if (linkBox) linkBox.style.display = 'block';
+      }
+      setShowroomLoginFeedback(err?.message || 'Firebase dealership login failed.');
+    }
+  });
+
+  // Firebase Phone OTP Login for Showrooms
+  let shrOtpConf = null;
+  document.getElementById('btn-shr-send-otp')?.addEventListener('click', async () => {
+    const phone = (document.getElementById('shr-otp-phone')?.value || '').trim();
+    try {
+      await window.CZFirebase.init();
+      if (!window.CZFirebase.isConfigured()) {
+        setShowroomLoginFeedback('Firebase Web SDK is not configured yet. Add Web App config in backend/firebase-web-config.json.');
+        return;
+      }
+      const res = await window.CZFirebase.sendPhoneOtp(phone, 'showroom-recaptcha-container');
+      shrOtpConf = res.confirmationResult;
+      const wrap = document.getElementById('shr-otp-code-wrap');
+      if (wrap) wrap.style.display = 'block';
+      setShowroomLoginFeedback(`6-digit OTP sent to ${res.phoneNumber}.`, 'info');
+    } catch (err) {
+      setShowroomLoginFeedback(err?.message || 'Could not send OTP.');
+    }
+  });
+
+  document.getElementById('showroom-fb-otp-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = (document.getElementById('shr-otp-code')?.value || '').trim();
+    if (!shrOtpConf) {
+      setShowroomLoginFeedback('Send an OTP first.');
+      return;
+    }
+    try {
+      const otpRes = await window.CZFirebase.verifyPhoneOtp(shrOtpConf, code);
+      await loginShowroomWithFirebase(otpRes.idToken);
+    } catch (err) {
+      setShowroomLoginFeedback(err?.message || 'OTP verification failed.');
+    }
   });
 
   // Open onboarding modal
@@ -397,25 +547,26 @@ function renderDashboard() {
   const reservedCount = showroomState.inventory.filter((v) => v.status === 'Reserved').length;
   const newLeadsCount = showroomState.enquiries.filter((e) => e.status === 'New').length;
 
+  const defaultLogo = 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=120&q=80';
   root.innerHTML = `
     <!-- Top Showroom Identity Bar -->
     <div class="portal-showroom-bar">
       <div class="portal-bar-left">
-        <img class="portal-showroom-logo" src="${s.logo || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=120&q=80'}" alt="${s.name}" />
+        <img class="portal-showroom-logo" src="${escHtml(safeUrl(s.logo || s.logo_url, defaultLogo))}" alt="${escHtml(s.name)}" />
         <div class="portal-bar-info">
           <div class="portal-bar-name-row">
-            <h1 class="portal-bar-title">${s.name}</h1>
+            <h1 class="portal-bar-title">${escHtml(s.name)}</h1>
             <div class="portal-bar-badges">
-              <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${s.rating || 4.8}</span>
+              <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${escHtml(s.rating || 4.8)}</span>
               <span class="badge-pill badge-dealer-verified" style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #10b981; display: inline-flex; align-items: center; gap: 4px; font-size: 0.65rem; padding: 2px 8px; font-weight: 700; border-radius: 999px;">
                 ${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified
               </span>
             </div>
           </div>
           <div class="portal-bar-meta">
-            <span class="portal-meta-item">${(window.CZIcons ? CZIcons.location('cz-icon-xs cz-icon-rose') : '')} ${s.city}</span>
-            <span class="portal-meta-item">${(window.CZIcons ? CZIcons.phone('cz-icon-xs cz-icon-blue') : '')} ${s.phone}</span>
-            <span class="portal-meta-item portal-meta-id"><strong>${s.id}</strong></span>
+            <span class="portal-meta-item">${(window.CZIcons ? CZIcons.location('cz-icon-xs cz-icon-rose') : '')} ${escHtml(s.city)}</span>
+            <span class="portal-meta-item">${(window.CZIcons ? CZIcons.phone('cz-icon-xs cz-icon-blue') : '')} ${escHtml(s.phone)}</span>
+            <span class="portal-meta-item portal-meta-id"><strong>${escHtml(s.id)}</strong></span>
           </div>
         </div>
       </div>
@@ -541,23 +692,22 @@ function renderDashboard() {
 function renderTabSubscription(container) {
   const s = showroomState.showroom || {};
   const sub = showroomState.subscription || {
-    plan_code: 'pro',
-    plan_name: 'CarZoo Pro Partner',
-    billing_cycle: 'Annual',
-    price_inr: 14999,
-    max_listings: 50,
+    plan_code: 'yearly',
+    plan_name: 'Yearly Plan',
+    billing_cycle: 'Yearly',
+    price_inr: 1500,
+    max_listings: 250,
     status: 'Active',
     started_at: '2026-01-01',
     renews_at: '2027-01-01'
   };
   const usedListings = showroomState.inventory.length;
-  const maxListings = sub.max_listings || 50;
+  const maxListings = sub.max_listings || 250;
   const usagePct = Math.min(100, Math.round((usedListings / maxListings) * 100));
 
   const plans = (showroomState.plans && showroomState.plans.length) ? showroomState.plans : [
-    { plan_code: 'starter', plan_name: 'Starter Showroom', billing_cycle: 'Monthly', price_inr: 1999, max_listings: 10 },
-    { plan_code: 'pro', plan_name: 'CarZoo Pro Partner', billing_cycle: 'Annual', price_inr: 14999, max_listings: 50 },
-    { plan_code: 'enterprise', plan_name: 'Enterprise Multi-Hub', billing_cycle: 'Annual', price_inr: 34999, max_listings: 250 }
+    { plan_code: 'monthly', plan_name: '1 Month Plan', billing_cycle: '1 Month', price_inr: 125, max_listings: 50 },
+    { plan_code: 'yearly', plan_name: 'Yearly Plan', billing_cycle: 'Yearly', price_inr: 1500, max_listings: 250 }
   ];
 
   container.innerHTML = `
@@ -566,25 +716,25 @@ function renderTabSubscription(container) {
         <div class="subscription-hero-top">
           <div>
             <span class="badge-pill badge-dealer-verified" style="background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #047857; font-size: 0.72rem; font-weight: 800; padding: 3px 10px; border-radius: 999px;">
-              ${sub.status || 'Active'}
+              ${escHtml(sub.status || 'Active')}
             </span>
-            <h2 style="font-family: var(--font-display); font-size: 1.45rem; color: #163459; margin: 8px 0 4px;">${sub.plan_name}</h2>
-            <p style="font-size: 0.84rem; color: #475569; margin: 0;">Dealership Partner Subscription • ${s.name || ''} (${s.id || ''})</p>
+            <h2 style="font-family: var(--font-display); font-size: 1.45rem; color: #163459; margin: 8px 0 4px;">${escHtml(sub.plan_name)}</h2>
+            <p style="font-size: 0.84rem; color: #475569; margin: 0;">Dealership Partner Subscription • ${escHtml(s.name || '')} (${escHtml(s.id || '')})</p>
           </div>
           <div class="subscription-price-tag">
-            <div style="font-size: 1.45rem; font-weight: 900; color: #E2253E;">₹${Number(sub.price_inr || 14999).toLocaleString('en-IN')}</div>
-            <div style="font-size: 0.76rem; font-weight: 700; color: #64748B;">${sub.billing_cycle || 'Annual'}</div>
+            <div style="font-size: 1.45rem; font-weight: 900; color: #E2253E;">₹${Number(sub.price_inr ?? 1500).toLocaleString('en-IN')}</div>
+            <div style="font-size: 0.76rem; font-weight: 700; color: #64748B;">${escHtml(sub.billing_cycle || 'Yearly')}</div>
           </div>
         </div>
 
         <div class="subscription-meta-grid">
           <div class="sub-meta-box">
             <div class="sub-meta-label">Billing Cycle</div>
-            <div class="sub-meta-value">${sub.billing_cycle || 'Annual'}</div>
+            <div class="sub-meta-value">${escHtml(sub.billing_cycle || 'Yearly')}</div>
           </div>
           <div class="sub-meta-box">
             <div class="sub-meta-label">Renewal Date</div>
-            <div class="sub-meta-value">${sub.renews_at || '2027-01-01'}</div>
+            <div class="sub-meta-value">${escHtml(sub.renews_at || '2027-01-01')}</div>
           </div>
           <div class="sub-meta-box">
             <div class="sub-meta-label">Brokerage Fee</div>
@@ -618,12 +768,12 @@ function renderTabSubscription(container) {
           return `
             <div class="sub-plan-card ${isCurrent ? 'is-current' : ''}">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                <h3 style="font-size: 1.02rem; font-weight: 800; color: #163459; margin: 0;">${p.plan_name}</h3>
+                <h3 style="font-size: 1.02rem; font-weight: 800; color: #163459; margin: 0;">${escHtml(p.plan_name)}</h3>
                 ${isCurrent ? '<span class="sub-current-pill">Current Plan</span>' : ''}
               </div>
               <div style="margin: 10px 0 6px; font-size: 1.35rem; font-weight: 900; color: #E2253E;">₹${Number(p.price_inr).toLocaleString('en-IN')}</div>
-              <div style="font-size: 0.78rem; color: #64748B; margin-bottom: 12px;">${p.billing_cycle} • Up to ${p.max_listings} Cars</div>
-              <button type="button" class="btn-portal-primary btn-select-sub-plan" data-plan="${p.plan_code}" ${isCurrent ? 'disabled' : ''} style="width: 100%; padding: 9px 12px; font-size: 0.82rem; opacity: ${isCurrent ? '0.65' : '1'};">
+              <div style="font-size: 0.78rem; color: #64748B; margin-bottom: 12px;">${escHtml(p.billing_cycle)} • Up to ${escHtml(p.max_listings)} Cars</div>
+              <button type="button" class="btn-portal-primary btn-select-sub-plan" data-plan="${escHtml(p.plan_code)}" ${isCurrent ? 'disabled' : ''} style="width: 100%; padding: 9px 12px; font-size: 0.82rem; opacity: ${isCurrent ? '0.65' : '1'};">
                 <span>${isCurrent ? 'Active Plan' : 'Activate Plan'}</span>
               </button>
             </div>
@@ -638,10 +788,11 @@ function renderTabSubscription(container) {
       const planCode = btn.getAttribute('data-plan');
       btn.disabled = true;
       try {
+        const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch(`${API_BASE}/api/showroom/subscription`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ showroom_id: s.id, plan_code: planCode })
+          headers: authHeaders,
+          body: JSON.stringify({ plan_code: planCode })
         });
         const data = await res.json();
         if (res.ok && data.subscription) {
@@ -694,43 +845,44 @@ function renderTabInventory(container) {
 
       <div class="portal-cars-grid">
         ${showroomState.inventory.map((v) => {
-          const thumb = v.images?.[0] || 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=600&q=80';
+          const defaultThumb = 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=600&q=80';
+          const thumb = safeUrl(v.images?.[0], defaultThumb);
           const isSold = v.status === 'Sold';
           const isReserved = v.status === 'Reserved';
 
           return `
             <div class="portal-car-item ${isSold ? 'car-sold-dim' : ''}">
               <div class="portal-car-thumb-wrap">
-                <img src="${thumb}" alt="${v.brand} ${v.model}" loading="lazy" />
+                <img src="${escHtml(thumb)}" alt="${escHtml(v.brand)} ${escHtml(v.model)}" loading="lazy" />
                 <span class="badge-pill ${isSold ? 'badge-sold' : (isReserved ? 'badge-reserved' : 'badge-available')}">
-                  ${v.status}
+                  ${escHtml(v.status)}
                 </span>
                 <span class="car-photo-count-badge">
-                  ${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${v.images?.length || 1} Photos
+                  ${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${escHtml(v.images?.length || 1)} Photos
                 </span>
               </div>
 
               <div class="portal-car-info">
-                <div class="portal-car-name">${v.year} ${v.brand} ${v.model}</div>
-                <div class="portal-car-variant">${v.variant || 'Standard'}</div>
+                <div class="portal-car-name">${escHtml(v.year)} ${escHtml(v.brand)} ${escHtml(v.model)}</div>
+                <div class="portal-car-variant">${escHtml(v.variant || 'Standard')}</div>
 
                 <div class="portal-specs-chips">
-                  <span class="portal-spec-pill">${Number(v.kmDriven).toLocaleString('en-IN')} km</span>
-                  <span class="portal-spec-pill">${v.fuel}</span>
-                  <span class="portal-spec-pill">${v.transmission}</span>
-                  <span class="portal-spec-pill">${v.owners} Owner</span>
+                  <span class="portal-spec-pill">${escHtml(Number(v.kmDriven).toLocaleString('en-IN'))} km</span>
+                  <span class="portal-spec-pill">${escHtml(v.fuel)}</span>
+                  <span class="portal-spec-pill">${escHtml(v.transmission)}</span>
+                  <span class="portal-spec-pill">${escHtml(v.owners)} Owner</span>
                 </div>
 
-                <div class="portal-price-tag">${formatPrice(v.price)}</div>
+                <div class="portal-price-tag">${escHtml(formatPrice(v.price))}</div>
 
                 <div class="portal-car-actions">
-                  <button class="btn-portal-item-action btn-edit-car" data-car-id="${v.id}" title="Edit Car Details">
+                  <button class="btn-portal-item-action btn-edit-car" data-car-id="${escHtml(v.id)}" title="Edit Car Details">
                     ${(window.CZIcons ? CZIcons.edit('cz-icon-sm') : '')} <span>Edit Details</span>
                   </button>
-                  <button class="btn-portal-item-action btn-status-toggle ${isSold ? 'btn-status-available' : 'btn-status-sold'}" data-car-id="${v.id}" data-current="${v.status}" title="Change Status">
+                  <button class="btn-portal-item-action btn-status-toggle ${isSold ? 'btn-status-available' : 'btn-status-sold'}" data-car-id="${escHtml(v.id)}" data-current="${escHtml(v.status)}" title="Change Status">
                     ${isSold ? (window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') + ' <span>Mark Available</span>' : '<span>Mark Available</span>') : (window.CZIcons ? CZIcons.soldDot('cz-icon-sm') + ' <span>Mark Sold</span>' : '<span>Mark Sold</span>')}
                   </button>
-                  <button class="btn-portal-item-action btn-delete-car" data-car-id="${v.id}" title="Delete Vehicle">
+                  <button class="btn-portal-item-action btn-delete-car" data-car-id="${escHtml(v.id)}" title="Delete Vehicle">
                     ${(window.CZIcons ? CZIcons.trash('cz-icon-sm') : '')} <span>Delete</span>
                   </button>
                 </div>
@@ -761,13 +913,14 @@ function renderTabInventory(container) {
       const next = current === 'Sold' ? 'Available' : 'Sold';
 
       try {
-        const res = await fetch(`${API_BASE}/api/showroom/vehicles/${id}`, {
+        const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
+        const res = await fetch(`${API_BASE}/api/showroom/vehicles/${encodeURIComponent(id)}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders,
           body: JSON.stringify({ status: next })
         });
         if (res.ok) {
-          showToast(`${(window.CZIcons ? CZIcons.checkCircle('cz-icon-sm cz-icon-emerald') : '')} Status updated to ${next}!`);
+          showToast(`Status updated to ${next}!`);
           loadDashboardData();
           return;
         }
@@ -791,7 +944,8 @@ function renderTabInventory(container) {
       if (confirm('Are you sure you want to remove this vehicle from your showroom listing?')) {
         const id = btn.getAttribute('data-car-id');
         try {
-          const res = await fetch(`${API_BASE}/api/showroom/vehicles/${id}`, { method: 'DELETE' });
+          const authHeaders = await getShowroomAuthHeaders();
+          const res = await fetch(`${API_BASE}/api/showroom/vehicles/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders });
           if (res.ok) {
             showToast('Vehicle deleted successfully.');
             loadDashboardData();
@@ -846,17 +1000,17 @@ function renderTabAddCar(container) {
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Car Brand *</label>
-            <input type="text" id="add-brand" class="form-input" placeholder="e.g. BMW, Hyundai, Toyota" value="${isEditing ? (editCar.brand || '') : ''}" required />
+            <input type="text" id="add-brand" class="form-input" placeholder="e.g. BMW, Hyundai, Toyota" value="${isEditing ? escHtml(editCar.brand || '') : ''}" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">Model Name *</label>
-            <input type="text" id="add-model" class="form-input" placeholder="e.g. 3 Series, Creta, Fortuner" value="${isEditing ? (editCar.model || '') : ''}" required />
+            <input type="text" id="add-model" class="form-input" placeholder="e.g. 3 Series, Creta, Fortuner" value="${isEditing ? escHtml(editCar.model || '') : ''}" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">Variant / Trim *</label>
-            <input type="text" id="add-variant" class="form-input" placeholder="e.g. 330i M Sport / SX (O)" value="${isEditing ? (editCar.variant || '') : ''}" required />
+            <input type="text" id="add-variant" class="form-input" placeholder="e.g. 330i M Sport / SX (O)" value="${isEditing ? escHtml(editCar.variant || '') : ''}" required />
           </div>
         </div>
 
@@ -910,17 +1064,17 @@ function renderTabAddCar(container) {
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Exterior Color</label>
-            <input type="text" id="add-color" class="form-input" placeholder="e.g. Polar White, Napoli Black" value="${isEditing ? (editCar.color || '') : ''}" />
+            <input type="text" id="add-color" class="form-input" placeholder="e.g. Polar White, Napoli Black" value="${isEditing ? escHtml(editCar.color || '') : ''}" />
           </div>
 
           <div class="form-group">
             <label class="form-label">RTO Registration Number</label>
-            <input type="text" id="add-reg" class="form-input" placeholder="e.g. MH 02 FR 7192" value="${isEditing ? (editCar.regNumber || '') : ''}" />
+            <input type="text" id="add-reg" class="form-input" placeholder="e.g. MH 02 FR 7192" value="${isEditing ? escHtml(editCar.regNumber || '') : ''}" />
           </div>
 
           <div class="form-group">
             <label class="form-label">Engine & Displacement</label>
-            <input type="text" id="add-engine" class="form-input" placeholder="e.g. 1497 cc Turbo (158 bhp)" value="${isEditing ? (editCar.engineCC || '') : ''}" />
+            <input type="text" id="add-engine" class="form-input" placeholder="e.g. 1497 cc Turbo (158 bhp)" value="${isEditing ? escHtml(editCar.engineCC || '') : ''}" />
           </div>
         </div>
 
@@ -960,12 +1114,12 @@ function renderTabAddCar(container) {
         <div class="form-section-title" style="margin-top: 30px;">3. Highlights & Certified Overview</div>
         <div class="form-group">
           <label class="form-label">Key Features (comma-separated)</label>
-          <input type="text" id="add-features" class="form-input" placeholder="e.g. Panoramic Sunroof, Ventilated Seats, ADAS, 360 Camera, Bose Audio" value="${isEditing ? (Array.isArray(editCar.features) ? editCar.features.join(', ') : (editCar.features || '')) : ''}" />
+          <input type="text" id="add-features" class="form-input" placeholder="e.g. Panoramic Sunroof, Ventilated Seats, ADAS, 360 Camera, Bose Audio" value="${isEditing ? escHtml(Array.isArray(editCar.features) ? editCar.features.join(', ') : (editCar.features || '')) : ''}" />
         </div>
 
         <div class="form-group" style="margin-top: 14px;">
           <label class="form-label">Vehicle Description</label>
-          <textarea id="add-desc" class="form-input" rows="4" placeholder="Detail the car condition, service history, tyre health, and warranty specifics...">${isEditing ? (editCar.description || '') : ''}</textarea>
+          <textarea id="add-desc" class="form-input" rows="4" placeholder="Detail the car condition, service history, tyre health, and warranty specifics...">${isEditing ? escHtml(editCar.description || '') : ''}</textarea>
         </div>
 
         <button type="submit" class="btn-portal-primary" id="btn-submit-car-listing" style="margin-top: 24px;">
@@ -1054,7 +1208,7 @@ function updatePhotoGrid() {
 
   grid.innerHTML = showroomState.uploadedPhotos.map((photo, idx) => `
     <div class="photo-thumb-card">
-      <img src="${photo.dataUrl}" alt="Photo ${idx + 1}" />
+      <img src="${escHtml(safeUrl(photo.dataUrl, ''))}" alt="Photo ${idx + 1}" />
       <button type="button" class="btn-remove-photo" data-idx="${idx}" title="Remove photo">${(window.CZIcons ? CZIcons.close('cz-icon-xs') : '&times;')}</button>
       <div class="photo-size-badge">
         <span>${photo.sizeKB} KB</span>
@@ -1090,9 +1244,10 @@ async function submitNewCar() {
         continue;
       }
       try {
+        const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch(`${API_BASE}/api/upload-photo`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders,
           body: JSON.stringify({ base64: photo.dataUrl })
         });
         const d = await res.json();
@@ -1128,11 +1283,12 @@ async function submitNewCar() {
     };
 
     try {
-      const url = editId ? `${API_BASE}/api/showroom/vehicles/${editId}` : `${API_BASE}/api/showroom/vehicles`;
+      const url = editId ? `${API_BASE}/api/showroom/vehicles/${encodeURIComponent(editId)}` : `${API_BASE}/api/showroom/vehicles`;
       const method = editId ? 'PUT' : 'POST';
+      const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify(payload)
       });
       const data = await res.json();
@@ -1213,22 +1369,23 @@ function renderTabEnquiries(container) {
 
       <div class="enquiries-list">
         ${showroomState.enquiries.map((enq) => {
-          const telUrl = `tel:${enq.buyerPhone}`;
+          const telUrl = `tel:${safeTel(enq.buyerPhone)}`;
+          const safeThumb = safeUrl(enq.carThumb, 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=400&q=80');
 
           return `
             <div class="enquiry-card">
               <div class="enquiry-card-header">
                 <div>
-                  <div class="enquiry-buyer-name">${enq.buyerName}</div>
+                  <div class="enquiry-buyer-name">${escHtml(enq.buyerName)}</div>
                   <div class="enquiry-meta-row">
-                    <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.phone('cz-icon-xs cz-icon-blue') : '')} <strong>${enq.buyerPhone}</strong></span>
-                    ${enq.buyerEmail ? `<span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.inbox('cz-icon-xs') : '')} ${enq.buyerEmail}</span>` : ''}
-                    <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.calendar('cz-icon-xs') : '')} ${formatDate(enq.createdAt)}</span>
+                    <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.phone('cz-icon-xs cz-icon-blue') : '')} <strong>${escHtml(enq.buyerPhone)}</strong></span>
+                    ${enq.buyerEmail ? `<span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.inbox('cz-icon-xs') : '')} ${escHtml(enq.buyerEmail)}</span>` : ''}
+                    <span style="display: inline-flex; align-items: center; gap: 4px;">${(window.CZIcons ? CZIcons.calendar('cz-icon-xs') : '')} ${escHtml(formatDate(enq.createdAt))}</span>
                   </div>
                 </div>
 
                 <div class="enquiry-status-selector">
-                  <select class="form-input enquiry-status-dropdown" data-enq-id="${enq.id}">
+                  <select class="form-input enquiry-status-dropdown" data-enq-id="${escHtml(enq.id)}">
                     <option value="New" ${enq.status === 'New' ? 'selected' : ''}>● New Lead</option>
                     <option value="Contacted" ${enq.status === 'Contacted' ? 'selected' : ''}>● Contacted</option>
                     <option value="Test Drive Scheduled" ${enq.status === 'Test Drive Scheduled' ? 'selected' : ''}>● Test Drive</option>
@@ -1239,21 +1396,21 @@ function renderTabEnquiries(container) {
 
               <!-- Car Details Pill -->
               <div class="enquiry-car-pill">
-                <img src="${enq.carThumb}" alt="" />
+                <img src="${escHtml(safeThumb)}" alt="" />
                 <div>
-                  <div style="font-weight: 800; color: #111827;">${enq.carTitle}</div>
-                  <div style="font-size: 0.82rem; color: #EA580C; font-weight: 800;">${formatPrice(enq.carPrice)}</div>
+                  <div style="font-weight: 800; color: #111827;">${escHtml(enq.carTitle)}</div>
+                  <div style="font-size: 0.82rem; color: #EA580C; font-weight: 800;">${escHtml(formatPrice(enq.carPrice))}</div>
                 </div>
               </div>
 
               <!-- Customer Message -->
               <div class="enquiry-message-box">
-                "${enq.message || 'Customer requested vehicle inspection report and callback.'}"
+                "${escHtml(enq.message || 'Customer requested vehicle inspection report and callback.')}"
               </div>
 
               <!-- Direct Contact Button -->
               <div class="enquiry-actions">
-                <a href="${telUrl}" class="btn-contact-action btn-call-buyer">
+                <a href="${escHtml(telUrl)}" class="btn-contact-action btn-call-buyer">
                   <span style="display: inline-flex; align-items: center; gap: 6px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm') : '')} Call Buyer Now</span>
                 </a>
               </div>
@@ -1270,9 +1427,10 @@ function renderTabEnquiries(container) {
       const enqId = sel.getAttribute('data-enq-id');
       const newStatus = e.target.value;
       try {
+        const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
         await fetch(`${API_BASE}/api/showroom/enquiries`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders,
           body: JSON.stringify({ enquiry_id: enqId, status: newStatus })
         });
       } catch (err) {
@@ -1327,23 +1485,23 @@ function renderTabProfile(container) {
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Showroom Business Name *</label>
-            <input type="text" id="prof-name" class="form-input" value="${s.name || ''}" placeholder="e.g. Royal Pre-Owned Cars" required />
+            <input type="text" id="prof-name" class="form-input" value="${escHtml(s.name || '')}" placeholder="e.g. Royal Pre-Owned Cars" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">City *</label>
-            <input type="text" id="prof-city" class="form-input" value="${s.city || ''}" placeholder="e.g. Bengaluru" required />
+            <input type="text" id="prof-city" class="form-input" value="${escHtml(s.city || '')}" placeholder="e.g. Bengaluru" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">State *</label>
-            <input type="text" id="prof-state" class="form-input" value="${s.state || ''}" placeholder="e.g. Karnataka" required />
+            <input type="text" id="prof-state" class="form-input" value="${escHtml(s.state || '')}" placeholder="e.g. Karnataka" required />
           </div>
         </div>
 
         <div class="form-group">
           <label class="form-label">Physical Dealership Address *</label>
-          <input type="text" id="prof-address" class="form-input" value="${s.address || ''}" placeholder="Full physical street address, plot/road, landmark" required />
+          <input type="text" id="prof-address" class="form-input" value="${escHtml(s.address || '')}" placeholder="Full physical street address, plot/road, landmark" required />
         </div>
 
         <!-- Section 2: Contact & Lead Channels -->
@@ -1354,13 +1512,13 @@ function renderTabProfile(container) {
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Primary Phone (For Direct Buyer Calls) *</label>
-            <input type="tel" id="prof-phone" class="form-input" value="${s.phone || ''}" placeholder="+91 98450 12345" required />
+            <input type="tel" id="prof-phone" class="form-input" value="${escHtml(s.phone || '')}" placeholder="+91 98450 12345" required />
             <small style="color: var(--text-muted); font-size: 0.74rem;">Buyers click this number on vehicle cards to call your showroom directly.</small>
           </div>
 
           <div class="form-group">
             <label class="form-label">Official Support Email *</label>
-            <input type="email" id="prof-email" class="form-input" value="${s.email || ''}" placeholder="concierge@dealership.in" required />
+            <input type="email" id="prof-email" class="form-input" value="${escHtml(s.email || '')}" placeholder="concierge@dealership.in" required />
           </div>
         </div>
 
@@ -1372,18 +1530,18 @@ function renderTabProfile(container) {
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Showroom Logo Image URL</label>
-            <input type="url" id="prof-logo" class="form-input" value="${s.logo_url || s.logo || ''}" placeholder="https://.../logo.png" />
+            <input type="url" id="prof-logo" class="form-input" value="${escHtml(s.logo_url || s.logo || '')}" placeholder="https://.../logo.png" />
             <div style="margin-top: 10px; display: flex; align-items: center; gap: 12px;">
-              <img id="logo-preview-img" src="${currentLogo}" alt="Logo Preview" style="width: 52px; height: 52px; border-radius: var(--radius-md); object-fit: cover; border: 2px solid var(--gold-glow);" />
+              <img id="logo-preview-img" src="${escHtml(safeUrl(currentLogo, ''))}" alt="Logo Preview" style="width: 52px; height: 52px; border-radius: var(--radius-md); object-fit: cover; border: 2px solid var(--gold-glow);" />
               <span style="font-size: 0.76rem; color: var(--text-muted);">Current Dealership Logo</span>
             </div>
           </div>
 
           <div class="form-group" style="grid-column: span 2;">
             <label class="form-label">Showroom Cover Banner URL</label>
-            <input type="url" id="prof-image" class="form-input" value="${s.image_url || s.image || ''}" placeholder="https://.../banner.jpg" />
+            <input type="url" id="prof-image" class="form-input" value="${escHtml(s.image_url || s.image || '')}" placeholder="https://.../banner.jpg" />
             <div style="margin-top: 10px; display: flex; align-items: center; gap: 12px;">
-              <img id="banner-preview-img" src="${currentBanner}" alt="Banner Preview" style="height: 52px; width: 140px; border-radius: var(--radius-md); object-fit: cover; border: 1px solid var(--border-subtle);" />
+              <img id="banner-preview-img" src="${escHtml(safeUrl(currentBanner, ''))}" alt="Banner Preview" style="height: 52px; width: 140px; border-radius: var(--radius-md); object-fit: cover; border: 1px solid var(--border-subtle);" />
               <span style="font-size: 0.76rem; color: var(--text-muted);">Marketplace Card Banner</span>
             </div>
           </div>
@@ -1466,8 +1624,8 @@ async function saveShowroomProfile() {
   }
 
   if (newPass) {
-    if (newPass.length < 6) {
-      alert('New password must be at least 6 characters long.');
+    if (newPass.length < 8) {
+      alert('New password must be at least 8 characters long.');
       return;
     }
     if (newPass !== confirmPass) {
@@ -1496,9 +1654,10 @@ async function saveShowroomProfile() {
   if (newPass) payload.new_password = newPass;
 
   try {
+    const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(`${API_BASE}/api/showroom/profile`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify(payload)
     });
 

@@ -4,20 +4,305 @@ import json
 import sqlite3
 import uuid
 import hashlib
+import hmac
+import base64
+import secrets
+import socket
+import time
+import re
+from collections import defaultdict
 from datetime import datetime
-from flask import Flask, request, jsonify, send_from_directory, redirect
+from functools import wraps
+from urllib.parse import urlparse
+from flask import Flask, request, jsonify, send_from_directory, redirect, g
 from flask_cors import CORS
+from werkzeug.security import generate_password_hash, check_password_hash
+
+try:
+    import firebase_admin
+    from firebase_admin import credentials as firebase_credentials, auth as firebase_auth
+except ImportError:
+    firebase_admin = None
+    firebase_credentials = None
+    firebase_auth = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(BASE_DIR)
 STATIC_DIR = os.path.join(ROOT_DIR, 'static')
 UPLOADS_DIR = os.path.join(STATIC_DIR, 'uploads')
 DB_PATH = os.path.join(BASE_DIR, 'carzoo.db')
+SECRET_KEY_PATH = os.path.join(BASE_DIR, '.secret_key')
+DEFAULT_FIREBASE_SA_PATH = os.path.join(BASE_DIR, 'firebase-service-account.json')
+FIREBASE_WEB_CONFIG_PATH = os.path.join(BASE_DIR, 'firebase-web-config.json')
 
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
 app = Flask(__name__, static_folder=STATIC_DIR)
-CORS(app)
+app.config['MAX_CONTENT_LENGTH'] = 6 * 1024 * 1024  # 6 MB max request payload
+
+# Restrict CORS to known local/mobile app origins (override via CARZOO_ALLOWED_ORIGINS comma-separated env var)
+_raw_origins = os.environ.get('CARZOO_ALLOWED_ORIGINS', '').strip()
+if _raw_origins:
+    _cors_origins = [o.strip() for o in _raw_origins.split(',') if o.strip()]
+else:
+    _cors_origins = [
+        re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"),
+        re.compile(r"^http://192\.168\.\d{1,3}\.\d{1,3}(:\d+)?$"),
+        re.compile(r"^http://10\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$"),
+        re.compile(r"^http://172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}(:\d+)?$"),
+        "https://localhost",
+        "capacitor://localhost"
+    ]
+CORS(app, resources={r"/api/*": {"origins": _cors_origins}})
+
+# -------------------------------------------------------------
+# SECURITY HELPERS (PASSWORD HASHING, HMAC TOKENS, FIREBASE, RATE LIMIT)
+# -------------------------------------------------------------
+def _get_signing_secret() -> bytes:
+    env_secret = os.environ.get('CARZOO_SECRET_KEY', '').strip()
+    if env_secret:
+        return env_secret.encode('utf-8')
+    if os.path.isfile(SECRET_KEY_PATH):
+        try:
+            with open(SECRET_KEY_PATH, 'r', encoding='utf-8') as f:
+                val = f.read().strip()
+                if len(val) >= 32:
+                    return val.encode('utf-8')
+        except Exception:
+            pass
+    generated = secrets.token_hex(32)
+    try:
+        with open(SECRET_KEY_PATH, 'w', encoding='utf-8') as f:
+            f.write(generated)
+    except Exception:
+        pass
+    return generated.encode('utf-8')
+
+
+_SIGNING_SECRET = _get_signing_secret()
+
+
+def init_firebase() -> bool:
+    """Initialize Firebase Admin SDK once from env var or gitignored service account file."""
+    if firebase_admin is None:
+        return False
+    if firebase_admin._apps:
+        return True
+
+    sa_json_env = os.environ.get('FIREBASE_SERVICE_ACCOUNT_JSON', '').strip()
+    sa_path = (
+        os.environ.get('FIREBASE_SERVICE_ACCOUNT_PATH', '').strip()
+        or os.environ.get('GOOGLE_APPLICATION_CREDENTIALS', '').strip()
+        or DEFAULT_FIREBASE_SA_PATH
+    )
+    try:
+        if sa_json_env:
+            cred = firebase_credentials.Certificate(json.loads(sa_json_env))
+            firebase_admin.initialize_app(cred)
+            return True
+        if sa_path and os.path.isfile(sa_path):
+            cred = firebase_credentials.Certificate(sa_path)
+            firebase_admin.initialize_app(cred)
+            return True
+    except Exception as exc:
+        print(f"[CarZoo Security] Firebase Admin init warning: {exc}")
+    return False
+
+
+FIREBASE_READY = init_firebase()
+
+
+def get_firebase_web_config() -> dict:
+    """Return public Firebase Web SDK configuration from env or backend/firebase-web-config.json."""
+    cfg = {
+        'apiKey': os.environ.get('FIREBASE_API_KEY', '').strip(),
+        'authDomain': os.environ.get('FIREBASE_AUTH_DOMAIN', 'carzo-70b57.firebaseapp.com').strip(),
+        'projectId': os.environ.get('FIREBASE_PROJECT_ID', 'carzo-70b57').strip(),
+        'storageBucket': os.environ.get('FIREBASE_STORAGE_BUCKET', 'carzo-70b57.firebasestorage.app').strip(),
+        'messagingSenderId': os.environ.get('FIREBASE_MESSAGING_SENDER_ID', '').strip(),
+        'appId': os.environ.get('FIREBASE_APP_ID', '').strip(),
+    }
+    if os.path.isfile(FIREBASE_WEB_CONFIG_PATH):
+        try:
+            with open(FIREBASE_WEB_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                file_cfg = json.load(f)
+                if isinstance(file_cfg, dict):
+                    for k, v in file_cfg.items():
+                        if v and not cfg.get(k):
+                            cfg[k] = str(v).strip()
+        except Exception:
+            pass
+    configured = bool(
+        cfg['apiKey']
+        and cfg['appId']
+        and not cfg['apiKey'].startswith('YOUR_')
+        and not cfg['appId'].startswith('YOUR_')
+    )
+    return {'configured': configured, 'config': cfg, 'admin_ready': FIREBASE_READY}
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode('ascii')
+
+
+def _b64url_decode(val: str) -> bytes:
+    pad = '=' * ((4 - len(val) % 4) % 4)
+    return base64.urlsafe_b64decode(val + pad)
+
+
+def create_signed_token(role: str, subject_id: str, extra: dict = None, ttl_seconds: int = 86400 * 7) -> str:
+    now = int(time.time())
+    payload = {
+        'role': role,
+        'sub': subject_id,
+        'iat': now,
+        'exp': now + ttl_seconds,
+        'jti': secrets.token_hex(8)
+    }
+    if extra:
+        payload.update(extra)
+    body = _b64url_encode(json.dumps(payload, separators=(',', ':')).encode('utf-8'))
+    sig = _b64url_encode(hmac.new(_SIGNING_SECRET, body.encode('ascii'), hashlib.sha256).digest())
+    return f"czs.{body}.{sig}"
+
+
+def verify_signed_token(token: str, expected_role: str = None):
+    if not token or not token.startswith('czs.'):
+        return None
+    parts = token.split('.')
+    if len(parts) != 3:
+        return None
+    _, body, sig = parts
+    expected_sig = _b64url_encode(hmac.new(_SIGNING_SECRET, body.encode('ascii'), hashlib.sha256).digest())
+    if not hmac.compare_digest(sig, expected_sig):
+        return None
+    try:
+        payload = json.loads(_b64url_decode(body).decode('utf-8'))
+    except Exception:
+        return None
+    if int(payload.get('exp', 0)) < int(time.time()):
+        return None
+    if expected_role and payload.get('role') != expected_role:
+        return None
+    return payload
+
+
+def _extract_bearer_token() -> str:
+    auth_header = request.headers.get('Authorization', '').strip()
+    if auth_header.lower().startswith('bearer '):
+        return auth_header[7:].strip()
+    return ''
+
+
+def verify_firebase_id_token(id_token: str, require_verified: bool = True):
+    """Verify a Firebase ID token via firebase-admin and optionally enforce email/phone verification."""
+    if not init_firebase() or firebase_auth is None:
+        return None, ('FIREBASE_UNAVAILABLE', 'Firebase Admin SDK is not configured on the server.', 503)
+    if not id_token:
+        return None, ('MISSING_TOKEN', 'Authentication token is required.', 401)
+    try:
+        decoded = firebase_auth.verify_id_token(id_token, check_revoked=True)
+    except firebase_auth.RevokedIdTokenError:
+        return None, ('TOKEN_REVOKED', 'Session has been revoked. Please sign in again.', 401)
+    except firebase_auth.ExpiredIdTokenError:
+        return None, ('TOKEN_EXPIRED', 'Session expired. Please sign in again.', 401)
+    except Exception:
+        return None, ('INVALID_TOKEN', 'Invalid or malformed authentication token.', 401)
+
+    email = (decoded.get('email') or '').strip().lower()
+    email_verified = bool(decoded.get('email_verified'))
+    phone_number = (decoded.get('phone_number') or '').strip()
+    phone_verified = bool(phone_number)
+
+    if require_verified and not (email_verified or phone_verified):
+        return None, (
+            'VERIFICATION_REQUIRED',
+            'Please verify your email address (check your inbox link) or verify via Phone OTP before continuing.',
+            403
+        )
+
+    return {
+        'uid': decoded.get('uid'),
+        'email': email,
+        'email_verified': email_verified,
+        'phone_number': phone_number,
+        'phone_verified': phone_verified,
+        'name': (decoded.get('name') or '').strip(),
+        'auth_time': int(decoded.get('auth_time') or 0),
+        'provider': (decoded.get('firebase') or {}).get('sign_in_provider', '')
+    }, None
+
+
+def _is_safe_url(url: str, allow_relative_static: bool = True) -> bool:
+    if not url:
+        return True
+    u = str(url).strip()
+    if allow_relative_static and u.startswith('/static/'):
+        return '..' not in u
+    try:
+        parsed = urlparse(u)
+        return parsed.scheme in ('http', 'https') and bool(parsed.netloc)
+    except Exception:
+        return False
+
+
+_RATE_LIMIT_BUCKETS = defaultdict(list)
+
+
+def rate_limit(max_requests: int = 20, window_seconds: int = 60):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            if os.environ.get('CARZOO_TRUST_PROXY', '0') == '1':
+                client_ip = request.headers.get('X-Forwarded-For', request.remote_addr or 'local').split(',')[0].strip()
+            else:
+                client_ip = request.remote_addr or 'local'
+            key = f"{fn.__name__}:{client_ip}"
+            now = time.time()
+            try:
+                conn = get_db()
+                cursor = conn.cursor()
+                cursor.execute("SELECT timestamps_json FROM rate_limits WHERE key = ?;", (key,))
+                row = cursor.fetchone()
+                raw_ts = json.loads(row['timestamps_json']) if row else []
+                bucket = [ts for ts in raw_ts if now - ts < window_seconds]
+                if len(bucket) >= max_requests:
+                    cursor.execute(
+                        "INSERT INTO rate_limits (key, timestamps_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET timestamps_json = excluded.timestamps_json;",
+                        (key, json.dumps(bucket))
+                    )
+                    conn.commit()
+                    conn.close()
+                    return jsonify({'error': 'Too many requests. Please wait a moment and try again.'}), 429
+                bucket.append(now)
+                cursor.execute(
+                    "INSERT INTO rate_limits (key, timestamps_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET timestamps_json = excluded.timestamps_json;",
+                    (key, json.dumps(bucket))
+                )
+                conn.commit()
+                conn.close()
+            except Exception:
+                bucket = [ts for ts in _RATE_LIMIT_BUCKETS[key] if now - ts < window_seconds]
+                if len(bucket) >= max_requests:
+                    _RATE_LIMIT_BUCKETS[key] = bucket
+                    return jsonify({'error': 'Too many requests. Please wait a moment and try again.'}), 429
+                bucket.append(now)
+                _RATE_LIMIT_BUCKETS[key] = bucket
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+@app.after_request
+def apply_security_headers(response):
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+    response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+    response.headers.setdefault('Permissions-Policy', 'geolocation=(), microphone=()')
+    if request.is_secure:
+        response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+    return response
+
 
 # -------------------------------------------------------------
 # DATABASE SETUP & INITIAL SEEDING
@@ -27,8 +312,135 @@ def get_db():
     conn.row_factory = sqlite3.Row
     return conn
 
+
 def hash_password(pwd: str) -> str:
-    return hashlib.sha256(pwd.encode('utf-8')).hexdigest()
+    return generate_password_hash(pwd, method='pbkdf2:sha256')
+
+
+def verify_password(stored_hash: str, pwd: str) -> bool:
+    if not stored_hash or not pwd:
+        return False
+    if stored_hash.startswith('pbkdf2:') or stored_hash.startswith('scrypt:'):
+        return check_password_hash(stored_hash, pwd)
+    legacy_sha = hashlib.sha256(pwd.encode('utf-8')).hexdigest()
+    return hmac.compare_digest(stored_hash, legacy_sha)
+
+
+def _match_showroom_by_firebase(cursor, fb_user: dict):
+    """Find a pre-verified showroom matching a verified Firebase user (by UID, verified email, or verified phone)."""
+    cursor.execute("SELECT * FROM showrooms WHERE firebase_uid = ? AND verified = 1;", (fb_user['uid'],))
+    row = cursor.fetchone()
+    if row:
+        return row
+    if fb_user.get('email_verified') and fb_user.get('email'):
+        cursor.execute(
+            "SELECT * FROM showrooms WHERE LOWER(TRIM(email)) = LOWER(?) AND verified = 1;",
+            (fb_user['email'],)
+        )
+        row = cursor.fetchone()
+        if row:
+            return row
+    if fb_user.get('phone_verified') and fb_user.get('phone_number'):
+        fb_digits = normalize_buyer_phone(fb_user['phone_number'])
+        if len(fb_digits) >= 10:
+            cursor.execute("SELECT * FROM showrooms WHERE verified = 1;")
+            for candidate in cursor.fetchall():
+                if normalize_buyer_phone(candidate['phone']) == fb_digits:
+                    return candidate
+    return None
+
+
+def require_showroom_auth(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        token = _extract_bearer_token()
+        if not token:
+            return jsonify({'error': 'Authentication required. Please log in to the Showroom Console.'}), 401
+
+        payload = verify_signed_token(token, expected_role='showroom')
+        if payload:
+            conn = get_db()
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, verified, COALESCE(token_version, 1) AS token_version FROM showrooms WHERE id = ?;", (payload['sub'],))
+            row = cursor.fetchone()
+            conn.close()
+            if not row or not row['verified']:
+                return jsonify({'error': 'Showroom account not found or not verified.'}), 403
+            if int(payload.get('ver', 1)) != int(row['token_version'] or 1):
+                return jsonify({'error': 'Session expired or revoked. Please log in again.'}), 401
+            g.auth_showroom_id = row['id']
+            return fn(*args, **kwargs)
+
+        fb_user, err = verify_firebase_id_token(token, require_verified=True)
+        if err:
+            code, msg, status = err
+            return jsonify({'error': msg, 'code': code}), status
+
+        conn = get_db()
+        cursor = conn.cursor()
+        row = _match_showroom_by_firebase(cursor, fb_user)
+        conn.close()
+        if not row:
+            return jsonify({'error': 'No verified showroom account is linked to this Firebase user.'}), 403
+        g.auth_showroom_id = row['id']
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def require_buyer_auth(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        token = _extract_bearer_token()
+        if not token:
+            return jsonify({'error': 'Authentication required. Please log in as a Buyer.'}), 401
+
+        payload = verify_signed_token(token, expected_role='buyer')
+        if payload:
+            conn = get_db()
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, COALESCE(token_version, 1) AS token_version FROM buyers WHERE id = ?;", (payload['sub'],))
+            row = cursor.fetchone()
+            conn.close()
+            if not row:
+                return jsonify({'error': 'Buyer account not found.'}), 404
+            if int(payload.get('ver', 1)) != int(row['token_version'] or 1):
+                return jsonify({'error': 'Session expired or revoked. Please log in again.'}), 401
+            g.auth_buyer_id = row['id']
+            g.auth_firebase_user = None
+            return fn(*args, **kwargs)
+
+        fb_user, err = verify_firebase_id_token(token, require_verified=True)
+        if err:
+            code, msg, status = err
+            return jsonify({'error': msg, 'code': code}), status
+
+        conn = get_db()
+        cursor = conn.cursor()
+        row = _find_buyer_for_firebase(cursor, fb_user)
+        conn.close()
+        if not row:
+            return jsonify({'error': 'Buyer profile not found for this verified account.'}), 404
+        g.auth_buyer_id = row['id']
+        g.auth_firebase_user = fb_user
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def require_any_auth(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        token = _extract_bearer_token()
+        if not token:
+            return jsonify({'error': 'Authentication required.'}), 401
+        if verify_signed_token(token) is not None:
+            return fn(*args, **kwargs)
+        fb_user, err = verify_firebase_id_token(token, require_verified=True)
+        if err:
+            code, msg, status = err
+            return jsonify({'error': msg, 'code': code}), status
+        g.auth_firebase_user = fb_user
+        return fn(*args, **kwargs)
+    return wrapper
 
 def init_db():
     conn = get_db()
@@ -51,7 +463,29 @@ def init_db():
         verified INTEGER DEFAULT 1,
         logo_url TEXT,
         image_url TEXT,
-        created_at TEXT
+        created_at TEXT,
+        firebase_uid TEXT,
+        email_verified INTEGER DEFAULT 0,
+        phone_verified INTEGER DEFAULT 0,
+        token_version INTEGER DEFAULT 1
+    );
+    """)
+    cursor.execute("PRAGMA table_info(showrooms);")
+    showroom_cols = {r[1] for r in cursor.fetchall()}
+    if 'firebase_uid' not in showroom_cols:
+        cursor.execute("ALTER TABLE showrooms ADD COLUMN firebase_uid TEXT;")
+    if 'email_verified' not in showroom_cols:
+        cursor.execute("ALTER TABLE showrooms ADD COLUMN email_verified INTEGER DEFAULT 0;")
+    if 'phone_verified' not in showroom_cols:
+        cursor.execute("ALTER TABLE showrooms ADD COLUMN phone_verified INTEGER DEFAULT 0;")
+    if 'token_version' not in showroom_cols:
+        cursor.execute("ALTER TABLE showrooms ADD COLUMN token_version INTEGER DEFAULT 1;")
+
+    # Persistent rate limit buckets table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS rate_limits (
+        key TEXT PRIMARY KEY,
+        timestamps_json TEXT NOT NULL
     );
     """)
 
@@ -125,17 +559,33 @@ def init_db():
         email TEXT NOT NULL,
         password_hash TEXT,
         created_at TEXT,
-        last_login_at TEXT
+        last_login_at TEXT,
+        firebase_uid TEXT,
+        email_verified INTEGER DEFAULT 0,
+        phone_verified INTEGER DEFAULT 0,
+        token_version INTEGER DEFAULT 1
     );
     """)
     cursor.execute("PRAGMA table_info(buyers);")
     buyer_cols = {r[1] for r in cursor.fetchall()}
     if 'password_hash' not in buyer_cols:
         cursor.execute("ALTER TABLE buyers ADD COLUMN password_hash TEXT;")
+    if 'firebase_uid' not in buyer_cols:
+        cursor.execute("ALTER TABLE buyers ADD COLUMN firebase_uid TEXT;")
+    if 'email_verified' not in buyer_cols:
+        cursor.execute("ALTER TABLE buyers ADD COLUMN email_verified INTEGER DEFAULT 0;")
+    if 'phone_verified' not in buyer_cols:
+        cursor.execute("ALTER TABLE buyers ADD COLUMN phone_verified INTEGER DEFAULT 0;")
+    if 'token_version' not in buyer_cols:
+        cursor.execute("ALTER TABLE buyers ADD COLUMN token_version INTEGER DEFAULT 1;")
 
-    # Pre-seed verified showrooms if empty
+    # Pre-seed verified showrooms if empty (no hardcoded weak default password in source)
     cursor.execute("SELECT COUNT(*) FROM showrooms;")
     if cursor.fetchone()[0] == 0:
+        def _seed_pwd():
+            env_pwd = os.environ.get('CARZOO_SEED_SHOWROOM_PASSWORD', '').strip()
+            return hash_password(env_pwd if env_pwd else secrets.token_urlsafe(16))
+
         seed_showrooms = [
             (
                 "SHR-BLR-01",
@@ -146,7 +596,7 @@ def init_db():
                 "+91 98450 12345",
                 "919845012345",
                 "concierge@heritageluxury.in",
-                hash_password("password123"),
+                _seed_pwd(),
                 4.9,
                 340,
                 1,
@@ -163,7 +613,7 @@ def init_db():
                 "+91 98200 54321",
                 "919820054321",
                 "sales@apexpreowned.in",
-                hash_password("password123"),
+                _seed_pwd(),
                 4.8,
                 285,
                 1,
@@ -180,7 +630,7 @@ def init_db():
                 "+91 98110 99887",
                 "919811099887",
                 "contact@capitalautoelite.com",
-                hash_password("password123"),
+                _seed_pwd(),
                 4.9,
                 412,
                 1,
@@ -197,7 +647,7 @@ def init_db():
                 "+91 98400 33445",
                 "919840033445",
                 "care@kavverimotors.com",
-                hash_password("password123"),
+                _seed_pwd(),
                 4.8,
                 195,
                 1,
@@ -214,7 +664,7 @@ def init_db():
                 "+91 98850 77665",
                 "919885077665",
                 "concierge@deccanautocraft.in",
-                hash_password("password123"),
+                _seed_pwd(),
                 4.9,
                 220,
                 1,
@@ -542,11 +992,11 @@ def init_db():
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS showroom_subscriptions (
         showroom_id TEXT PRIMARY KEY,
-        plan_code TEXT NOT NULL DEFAULT 'pro',
-        plan_name TEXT NOT NULL DEFAULT 'CarZoo Pro Partner',
-        billing_cycle TEXT NOT NULL DEFAULT 'Annual',
-        price_inr INTEGER NOT NULL DEFAULT 14999,
-        max_listings INTEGER NOT NULL DEFAULT 50,
+        plan_code TEXT NOT NULL DEFAULT 'yearly',
+        plan_name TEXT NOT NULL DEFAULT 'Yearly Plan',
+        billing_cycle TEXT NOT NULL DEFAULT 'Yearly',
+        price_inr INTEGER NOT NULL DEFAULT 1500,
+        max_listings INTEGER NOT NULL DEFAULT 250,
         status TEXT NOT NULL DEFAULT 'Active',
         started_at TEXT,
         renews_at TEXT,
@@ -562,8 +1012,20 @@ def init_db():
             renews_iso = f"{datetime.utcnow().year + 1}-{datetime.utcnow().month:02d}-{min(datetime.utcnow().day, 28):02d}"
             cursor.execute("""
             INSERT INTO showroom_subscriptions (showroom_id, plan_code, plan_name, billing_cycle, price_inr, max_listings, status, started_at, renews_at, updated_at)
-            VALUES (?, 'pro', 'CarZoo Pro Partner', 'Annual', 14999, 50, 'Active', ?, ?, ?);
+            VALUES (?, 'yearly', 'Yearly Plan', 'Yearly', 1500, 250, 'Active', ?, ?, ?);
             """, (s_row['id'], now_iso[:10], renews_iso, now_iso))
+
+    # Migrate any legacy default subscription plans to the updated 1 Month (125) / Yearly (1500) pricing
+    cursor.execute("""
+    UPDATE showroom_subscriptions
+    SET plan_code = 'monthly', plan_name = '1 Month Plan', billing_cycle = '1 Month', price_inr = 125, max_listings = 50
+    WHERE plan_code = 'starter' AND price_inr = 1999;
+    """)
+    cursor.execute("""
+    UPDATE showroom_subscriptions
+    SET plan_code = 'yearly', plan_name = 'Yearly Plan', billing_cycle = 'Yearly', price_inr = 1500, max_listings = 250
+    WHERE plan_code IN ('pro', 'enterprise') AND price_inr IN (14999, 34999);
+    """)
 
     conn.commit()
     conn.close()
@@ -691,112 +1153,172 @@ def api_server_info():
 def serve_static(filename):
     return send_from_directory(STATIC_DIR, filename)
 
+ALLOWED_ROOT_FILES = {
+    'index.html',
+    'buyer.html',
+    'dealer.html',
+    'manifest.json',
+    'manifest_buyer.json',
+    'manifest_showroom.json',
+    'sw.js',
+    'favicon.ico',
+}
+
+
 @app.route('/<path:filename>')
 def serve_root_files(filename):
-    full_path = os.path.join(ROOT_DIR, filename)
+    safe_name = os.path.basename(filename)
+    if filename != safe_name or safe_name not in ALLOWED_ROOT_FILES:
+        return jsonify({'error': 'Not found'}), 404
+    full_path = os.path.join(ROOT_DIR, safe_name)
     if os.path.isfile(full_path):
-        return send_from_directory(ROOT_DIR, filename)
-    return send_from_directory(ROOT_DIR, 'buyer.html')
+        return send_from_directory(ROOT_DIR, safe_name)
+    return jsonify({'error': 'Not found'}), 404
+
+
+# -------------------------------------------------------------
+# FIREBASE CONFIGURATION & VERIFICATION ENDPOINTS
+# -------------------------------------------------------------
+@app.route('/api/firebase-config', methods=['GET'])
+def api_firebase_config():
+    return jsonify(get_firebase_web_config())
+
+
+@app.route('/api/auth/firebase/me', methods=['GET'])
+@rate_limit(max_requests=30, window_seconds=60)
+def api_firebase_me():
+    """Verify Firebase ID token (even pre-verification) and return server-verified status."""
+    token = _extract_bearer_token()
+    fb_user, err = verify_firebase_id_token(token, require_verified=False)
+    if err:
+        code, msg, status = err
+        return jsonify({'error': msg, 'code': code}), status
+    return jsonify({
+        'success': True,
+        'uid': fb_user['uid'],
+        'email': fb_user['email'],
+        'email_verified': fb_user['email_verified'],
+        'phone_number': fb_user['phone_number'],
+        'phone_verified': fb_user['phone_verified'],
+        'verified': bool(fb_user['email_verified'] or fb_user['phone_verified'])
+    })
+
+
+@app.route('/api/auth/logout', methods=['POST'])
+@rate_limit(max_requests=30, window_seconds=60)
+def api_auth_logout():
+    """Revoke current signed session token (and Firebase refresh tokens if applicable)."""
+    token = _extract_bearer_token()
+    if not token:
+        return jsonify({'success': True})
+    payload = verify_signed_token(token)
+    if payload:
+        conn = get_db()
+        cursor = conn.cursor()
+        if payload.get('role') == 'showroom':
+            cursor.execute("UPDATE showrooms SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?;", (payload['sub'],))
+        elif payload.get('role') == 'buyer':
+            cursor.execute("UPDATE buyers SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?;", (payload['sub'],))
+        conn.commit()
+        conn.close()
+        fb_uid = payload.get('firebase_uid')
+        if fb_uid and firebase_auth is not None and init_firebase():
+            try:
+                firebase_auth.revoke_refresh_tokens(fb_uid)
+            except Exception:
+                pass
+        return jsonify({'success': True, 'revoked': True})
+
+    fb_user, err = verify_firebase_id_token(token, require_verified=False)
+    if fb_user and firebase_auth is not None and init_firebase():
+        try:
+            firebase_auth.revoke_refresh_tokens(fb_user['uid'])
+        except Exception:
+            pass
+    return jsonify({'success': True, 'revoked': True})
+
 
 # -------------------------------------------------------------
 # PHOTO UPLOAD & AUTOMATIC SERVER COMPRESSION
 # -------------------------------------------------------------
+def _detect_image_extension(raw_bytes: bytes):
+    if raw_bytes.startswith(b'\xff\xd8\xff'):
+        return '.jpg'
+    if raw_bytes.startswith(b'\x89PNG\r\n\x1a\n'):
+        return '.png'
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b'RIFF' and raw_bytes[8:12] == b'WEBP':
+        return '.webp'
+    return None
+
+
 @app.route('/api/upload-photo', methods=['POST'])
+@require_showroom_auth
+@rate_limit(max_requests=30, window_seconds=60)
 def upload_photo():
     """
-    Accepts uploaded car photo, ensures file size is kept compact (~0.5 MB / 500 KB or less),
-    and saves into static/uploads/.
+    Accepts authenticated uploaded car photo, validates image format,
+    compresses safely, and saves into static/uploads/.
     """
     try:
-        # Check multipart file
+        raw_bytes = None
         if 'photo' in request.files:
             file = request.files['photo']
             if file.filename == '':
                 return jsonify({'error': 'No selected file'}), 400
-            ext = os.path.splitext(file.filename)[1].lower() or '.jpg'
-            filename = f"car_{uuid.uuid4().hex[:12]}{ext}"
-            filepath = os.path.join(UPLOADS_DIR, filename)
+            raw_bytes = file.read(5 * 1024 * 1024 + 1)
+        else:
+            data = request.get_json(silent=True) or {}
+            if 'base64' in data and isinstance(data['base64'], str):
+                b64_str = data['base64']
+                if ',' in b64_str:
+                    b64_str = b64_str.split(',', 1)[1]
+                raw_bytes = base64.b64decode(b64_str, validate=True)
 
-            # Try to compress using Pillow if available
-            try:
-                from PIL import Image
-                img = Image.open(file.stream)
-                img = img.convert('RGB')
-                # Resize if larger than 1280px width
-                max_dim = 1280
-                if img.width > max_dim or img.height > max_dim:
-                    img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-                # Save optimized JPEG
-                filename = f"car_{uuid.uuid4().hex[:12]}.jpg"
-                filepath = os.path.join(UPLOADS_DIR, filename)
-                img.save(filepath, 'JPEG', quality=80, optimize=True)
-            except Exception:
-                # If Pillow is not available, save stream directly
-                file.seek(0)
-                file.save(filepath)
+        if raw_bytes is None:
+            return jsonify({'error': 'No image data provided'}), 400
+        if len(raw_bytes) > 5 * 1024 * 1024:
+            return jsonify({'error': 'Image exceeds 5 MB upload limit.'}), 413
 
-            size_bytes = os.path.getsize(filepath)
-            size_kb = round(size_bytes / 1024, 1)
-
-            return jsonify({
-                'success': True,
-                'url': f"/static/uploads/{filename}",
-                'size_kb': size_kb,
-                'message': f"Photo saved and compressed ({size_kb} KB)"
-            })
-
-        # Check JSON base64 upload
-        data = request.get_json(silent=True) or {}
-        if 'base64' in data:
-            import base64
-            b64_str = data['base64']
-            if ',' in b64_str:
-                b64_str = b64_str.split(',', 1)[1]
-            raw_bytes = base64.b64decode(b64_str)
+        try:
+            from PIL import Image
+            import io
+            probe = Image.open(io.BytesIO(raw_bytes))
+            probe.verify()
+            img = Image.open(io.BytesIO(raw_bytes)).convert('RGB')
+            max_dim = 1280
+            if img.width > max_dim or img.height > max_dim:
+                img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
             filename = f"car_{uuid.uuid4().hex[:12]}.jpg"
+            filepath = os.path.join(UPLOADS_DIR, filename)
+            img.save(filepath, 'JPEG', quality=80, optimize=True)
+        except ImportError:
+            ext = _detect_image_extension(raw_bytes)
+            if not ext:
+                return jsonify({'error': 'Invalid image format. Only JPEG, PNG, and WEBP are allowed.'}), 400
+            filename = f"car_{uuid.uuid4().hex[:12]}{ext}"
             filepath = os.path.join(UPLOADS_DIR, filename)
             with open(filepath, 'wb') as f:
                 f.write(raw_bytes)
-            size_kb = round(len(raw_bytes) / 1024, 1)
-            return jsonify({
-                'success': True,
-                'url': f"/static/uploads/{filename}",
-                'size_kb': size_kb,
-                'message': f"Photo saved ({size_kb} KB)"
-            })
+        except Exception:
+            return jsonify({'error': 'Invalid or corrupted image file.'}), 400
 
-        return jsonify({'error': 'No image data provided'}), 400
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        size_bytes = os.path.getsize(filepath)
+        size_kb = round(size_bytes / 1024, 1)
+
+        return jsonify({
+            'success': True,
+            'url': f"/static/uploads/{filename}",
+            'size_kb': size_kb,
+            'message': f"Photo saved and compressed ({size_kb} KB)"
+        })
+    except Exception:
+        return jsonify({'error': 'Failed to process uploaded image.'}), 400
 
 # -------------------------------------------------------------
-# SHOWROOM AUTHENTICATION (Strict ID + Password Login)
+# SHOWROOM AUTHENTICATION (Firebase Verified + Hardened ID/Password)
 # -------------------------------------------------------------
-@app.route('/api/showroom/login', methods=['POST'])
-def showroom_login():
-    data = request.get_json() or {}
-    showroom_id = data.get('showroom_id', '').strip()
-    password = data.get('password', '').strip()
-
-    if not showroom_id or not password:
-        return jsonify({'error': 'Showroom ID and Password are required.'}), 400
-
-    conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute("""
-    SELECT id, name, city, state, address, phone, whatsapp, email, rating, reviews_count, verified, logo_url, image_url, password_hash
-    FROM showrooms WHERE id = ?;
-    """, (showroom_id,))
-    row = cursor.fetchone()
-    conn.close()
-
-    if not row:
-        return jsonify({'error': 'Invalid Showroom ID. Only pre-verified showrooms are authorized.'}), 401
-
-    if row['password_hash'] != hash_password(password):
-        return jsonify({'error': 'Incorrect password for this showroom.'}), 401
-
-    showroom_data = {
+def _serialize_showroom(row) -> dict:
+    return {
         'id': row['id'],
         'name': row['name'],
         'city': row['city'],
@@ -809,11 +1331,47 @@ def showroom_login():
         'reviews_count': row['reviews_count'],
         'verified': bool(row['verified']),
         'logo_url': row['logo_url'],
-        'image_url': row['image_url']
+        'image_url': row['image_url'],
+        'email_verified': bool(row['email_verified']) if 'email_verified' in row.keys() else False,
+        'phone_verified': bool(row['phone_verified']) if 'phone_verified' in row.keys() else False,
+        'firebase_linked': bool(row['firebase_uid']) if 'firebase_uid' in row.keys() else False
     }
 
-    # Generate session token (simple reproducible token for portal)
-    token = hashlib.sha256(f"{showroom_id}-{password}".encode()).hexdigest()
+
+@app.route('/api/showroom/login', methods=['POST'])
+@rate_limit(max_requests=15, window_seconds=60)
+def showroom_login():
+    data = request.get_json() or {}
+    showroom_id = (data.get('showroom_id') or '').strip()
+    password = (data.get('password') or '').strip()
+
+    if not showroom_id or not password:
+        return jsonify({'error': 'Showroom ID and Password are required.'}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+    SELECT * FROM showrooms WHERE id = ?;
+    """, (showroom_id,))
+    row = cursor.fetchone()
+
+    if not row:
+        conn.close()
+        return jsonify({'error': 'Invalid Showroom ID. Only pre-verified showrooms are authorized.'}), 401
+
+    if not verify_password(row['password_hash'], password):
+        conn.close()
+        return jsonify({'error': 'Incorrect password for this showroom.'}), 401
+
+    if not (row['password_hash'] or '').startswith(('pbkdf2:', 'scrypt:')):
+        cursor.execute("UPDATE showrooms SET password_hash = ? WHERE id = ?;", (hash_password(password), row['id']))
+        conn.commit()
+
+    showroom_ver = int(row['token_version'] or 1) if 'token_version' in row.keys() else 1
+    conn.close()
+
+    showroom_data = _serialize_showroom(row)
+    token = create_signed_token('showroom', row['id'], {'ver': showroom_ver})
 
     return jsonify({
         'success': True,
@@ -822,98 +1380,177 @@ def showroom_login():
         'message': f"Welcome back, {row['name']}!"
     })
 
+
+@app.route('/api/auth/firebase/showroom', methods=['POST'])
+@rate_limit(max_requests=20, window_seconds=60)
+def firebase_showroom_login():
+    """
+    Authenticate a verified showroom partner using a Firebase ID token (verified Email or Phone OTP).
+    Supports optional showroom_id + password on first login to securely bind a pre-audited showroom to Firebase UID.
+    """
+    data = request.get_json(silent=True) or {}
+    id_token = _extract_bearer_token() or (data.get('id_token') or '').strip()
+    fb_user, err = verify_firebase_id_token(id_token, require_verified=True)
+    if err:
+        code, msg, status = err
+        return jsonify({'error': msg, 'code': code}), status
+
+    showroom_id = (data.get('showroom_id') or '').strip()
+    password = (data.get('password') or '').strip()
+
+    conn = get_db()
+    cursor = conn.cursor()
+    row = _match_showroom_by_firebase(cursor, fb_user)
+
+    if not row and showroom_id and password:
+        cursor.execute("SELECT * FROM showrooms WHERE id = ? AND verified = 1;", (showroom_id,))
+        candidate = cursor.fetchone()
+        if not candidate or not verify_password(candidate['password_hash'], password):
+            conn.close()
+            return jsonify({'error': 'Invalid Showroom Partner ID or Password for linking.'}), 401
+        if candidate['firebase_uid'] and candidate['firebase_uid'] != fb_user['uid']:
+            conn.close()
+            return jsonify({'error': 'This showroom is already linked to another Firebase account.'}), 409
+        row = candidate
+
+    if not row:
+        conn.close()
+        return jsonify({
+            'error': 'No pre-verified showroom matches this Firebase account. Enter your Showroom ID & Password once to link your verified dealership, or apply for onboarding.',
+            'code': 'SHOWROOM_LINK_REQUIRED'
+        }), 403
+
+    cursor.execute(
+        """
+        UPDATE showrooms
+        SET firebase_uid = COALESCE(firebase_uid, ?),
+            email_verified = CASE WHEN ? = 1 THEN 1 ELSE email_verified END,
+            phone_verified = CASE WHEN ? = 1 THEN 1 ELSE phone_verified END
+        WHERE id = ?;
+        """,
+        (fb_user['uid'], int(fb_user['email_verified']), int(fb_user['phone_verified']), row['id'])
+    )
+    conn.commit()
+    cursor.execute("SELECT * FROM showrooms WHERE id = ?;", (row['id'],))
+    updated = cursor.fetchone()
+    conn.close()
+
+    updated_ver = int(updated['token_version'] or 1) if 'token_version' in updated.keys() else 1
+    token = create_signed_token('showroom', updated['id'], {'firebase_uid': fb_user['uid'], 'ver': updated_ver})
+    return jsonify({
+        'success': True,
+        'token': token,
+        'showroom': _serialize_showroom(updated),
+        'firebase': {
+            'uid': fb_user['uid'],
+            'email_verified': fb_user['email_verified'],
+            'phone_verified': fb_user['phone_verified']
+        },
+        'message': f"Verified & logged in as {updated['name']}!"
+    })
+
+
 @app.route('/api/showroom/profile', methods=['GET', 'PUT'])
+@require_showroom_auth
 def showroom_profile():
     """
-    Get or update showroom profile / seller details (name, contact phone, whatsapp, address, logo, password).
+    Get or update authenticated showroom profile / seller details.
     """
+    showroom_id = g.auth_showroom_id
     conn = get_db()
     cursor = conn.cursor()
 
     if request.method == 'GET':
-        showroom_id = request.args.get('showroom_id', '').strip()
-        if not showroom_id:
+        requested_id = (request.args.get('showroom_id') or '').strip()
+        if requested_id and requested_id != showroom_id:
             conn.close()
-            return jsonify({'error': 'Showroom ID parameter is required.'}), 400
-        cursor.execute("""
-        SELECT id, name, city, state, address, phone, whatsapp, email, rating, reviews_count, verified, logo_url, image_url
-        FROM showrooms WHERE id = ?;
-        """, (showroom_id,))
+            return jsonify({'error': 'Forbidden: cannot access another showroom profile.'}), 403
+        cursor.execute("SELECT * FROM showrooms WHERE id = ?;", (showroom_id,))
         row = cursor.fetchone()
         conn.close()
         if not row:
             return jsonify({'error': 'Showroom not found.'}), 404
-        d = dict(row)
-        d['verified'] = bool(d['verified'])
-        return jsonify(d), 200
+        return jsonify(_serialize_showroom(row)), 200
 
-    if request.method == 'PUT':
-        data = request.get_json() or {}
-        showroom_id = data.get('showroom_id', '').strip()
-        if not showroom_id:
-            conn.close()
-            return jsonify({'error': 'Showroom ID is required.'}), 400
-
-        cursor.execute("SELECT * FROM showrooms WHERE id = ?;", (showroom_id,))
-        existing = cursor.fetchone()
-        if not existing:
-            conn.close()
-            return jsonify({'error': 'Showroom not found.'}), 404
-
-        name = data.get('name', existing['name']).strip()
-        city = data.get('city', existing['city']).strip()
-        state = data.get('state', existing['state']).strip()
-        address = data.get('address', existing['address']).strip()
-        phone = data.get('phone', existing['phone']).strip()
-        whatsapp = data.get('whatsapp', existing['whatsapp'] or phone).strip()
-        email = data.get('email', existing['email']).strip()
-        logo_url = data.get('logo_url', existing['logo_url'])
-        image_url = data.get('image_url', existing['image_url'])
-
-        new_password = data.get('new_password', '').strip()
-        if new_password:
-            cursor.execute("""
-            UPDATE showrooms
-            SET name = ?, city = ?, state = ?, address = ?, phone = ?, whatsapp = ?, email = ?, logo_url = ?, image_url = ?, password_hash = ?
-            WHERE id = ?;
-            """, (name, city, state, address, phone, whatsapp, email, logo_url, image_url, hash_password(new_password), showroom_id))
-        else:
-            cursor.execute("""
-            UPDATE showrooms
-            SET name = ?, city = ?, state = ?, address = ?, phone = ?, whatsapp = ?, email = ?, logo_url = ?, image_url = ?
-            WHERE id = ?;
-            """, (name, city, state, address, phone, whatsapp, email, logo_url, image_url, showroom_id))
-
-        conn.commit()
-
-        cursor.execute("""
-        SELECT id, name, city, state, address, phone, whatsapp, email, rating, reviews_count, verified, logo_url, image_url
-        FROM showrooms WHERE id = ?;
-        """, (showroom_id,))
-        updated = cursor.fetchone()
+    data = request.get_json() or {}
+    requested_id = (data.get('showroom_id') or '').strip()
+    if requested_id and requested_id != showroom_id:
         conn.close()
+        return jsonify({'error': 'Forbidden: cannot modify another showroom profile.'}), 403
 
-        updated_dict = dict(updated)
-        updated_dict['verified'] = bool(updated_dict['verified'])
-        return jsonify({
-            'success': True,
-            'message': 'Showroom details updated successfully!',
-            'showroom': updated_dict
-        }), 200
+    cursor.execute("SELECT * FROM showrooms WHERE id = ?;", (showroom_id,))
+    existing = cursor.fetchone()
+    if not existing:
+        conn.close()
+        return jsonify({'error': 'Showroom not found.'}), 404
+
+    name = (data.get('name', existing['name']) or '').strip()
+    city = (data.get('city', existing['city']) or '').strip()
+    state = (data.get('state', existing['state']) or '').strip()
+    address = (data.get('address', existing['address']) or '').strip()
+    phone = (data.get('phone', existing['phone']) or '').strip()
+    whatsapp = (data.get('whatsapp', existing['whatsapp'] or phone) or '').strip()
+    email = (data.get('email', existing['email']) or '').strip()
+    logo_url = (data.get('logo_url', existing['logo_url']) or '').strip()
+    image_url = (data.get('image_url', existing['image_url']) or '').strip()
+
+    if not name or not city or not address or not phone or not email:
+        conn.close()
+        return jsonify({'error': 'Name, city, address, phone, and email are required.'}), 400
+    if not _is_safe_url(logo_url) or not _is_safe_url(image_url):
+        conn.close()
+        return jsonify({'error': 'Logo and banner URLs must be valid http(s) or /static/ paths.'}), 400
+
+    email_changed = email.lower() != (existing['email'] or '').strip().lower()
+    phone_changed = normalize_buyer_phone(phone) != normalize_buyer_phone(existing['phone'])
+
+    new_password = (data.get('new_password') or '').strip()
+    if new_password:
+        if len(new_password) < 8:
+            conn.close()
+            return jsonify({'error': 'New password must be at least 8 characters long.'}), 400
+        cursor.execute("""
+        UPDATE showrooms
+        SET name = ?, city = ?, state = ?, address = ?, phone = ?, whatsapp = ?, email = ?, logo_url = ?, image_url = ?, password_hash = ?,
+            email_verified = CASE WHEN ? = 1 THEN 0 ELSE email_verified END,
+            phone_verified = CASE WHEN ? = 1 THEN 0 ELSE phone_verified END,
+            token_version = COALESCE(token_version, 1) + 1
+        WHERE id = ?;
+        """, (name, city, state, address, phone, whatsapp, email, logo_url, image_url, hash_password(new_password), int(email_changed), int(phone_changed), showroom_id))
+    else:
+        cursor.execute("""
+        UPDATE showrooms
+        SET name = ?, city = ?, state = ?, address = ?, phone = ?, whatsapp = ?, email = ?, logo_url = ?, image_url = ?,
+            email_verified = CASE WHEN ? = 1 THEN 0 ELSE email_verified END,
+            phone_verified = CASE WHEN ? = 1 THEN 0 ELSE phone_verified END
+        WHERE id = ?;
+        """, (name, city, state, address, phone, whatsapp, email, logo_url, image_url, int(email_changed), int(phone_changed), showroom_id))
+
+    conn.commit()
+    cursor.execute("SELECT * FROM showrooms WHERE id = ?;", (showroom_id,))
+    updated = cursor.fetchone()
+    conn.close()
+
+    return jsonify({
+        'success': True,
+        'message': 'Showroom details updated successfully!',
+        'showroom': _serialize_showroom(updated)
+    }), 200
 
 @app.route('/api/showroom/request-access', methods=['POST'])
+@rate_limit(max_requests=10, window_seconds=300)
 def showroom_request_access():
     """
     New showroom applies for official onboarding verification.
     """
     data = request.get_json() or {}
-    name = data.get('name', '').strip()
-    city = data.get('city', '').strip()
-    address = data.get('address', '').strip()
-    owner = data.get('owner', '').strip()
-    phone = data.get('phone', '').strip()
-    email = data.get('email', '').strip()
-    gst = data.get('gst', '').strip()
+    name = (data.get('name') or '').strip()[:120]
+    city = (data.get('city') or '').strip()[:80]
+    address = (data.get('address') or '').strip()[:250]
+    owner = (data.get('owner') or '').strip()[:100]
+    phone = (data.get('phone') or '').strip()[:30]
+    email = (data.get('email') or '').strip()[:120]
+    gst = (data.get('gst') or '').strip()[:40]
 
     if not name or not phone or not city:
         return jsonify({'error': 'Showroom name, city, and phone number are required.'}), 400
@@ -935,13 +1572,15 @@ def showroom_request_access():
     }), 201
 
 # -------------------------------------------------------------
-# SHOWROOM INVENTORY & ENQUIRY MANAGEMENT
+# SHOWROOM INVENTORY & ENQUIRY MANAGEMENT (AUTHENTICATED & SCOPED)
 # -------------------------------------------------------------
 @app.route('/api/showroom/inventory', methods=['GET'])
+@require_showroom_auth
 def get_showroom_inventory():
-    showroom_id = request.args.get('showroom_id')
-    if not showroom_id:
-        return jsonify({'error': 'Showroom ID parameter is required.'}), 400
+    showroom_id = g.auth_showroom_id
+    requested_id = (request.args.get('showroom_id') or '').strip()
+    if requested_id and requested_id != showroom_id:
+        return jsonify({'error': 'Forbidden: cannot access another showroom inventory.'}), 403
 
     conn = get_db()
     cursor = conn.cursor()
@@ -987,21 +1626,40 @@ def get_showroom_inventory():
         'newEnquiries': new_enquiries_count
     })
 
+
 @app.route('/api/showroom/vehicles', methods=['POST'])
+@require_showroom_auth
 def add_showroom_vehicle():
     data = request.get_json() or {}
-    showroom_id = data.get('showroom_id')
-    brand = data.get('brand', '').strip()
-    model = data.get('model', '').strip()
+    showroom_id = g.auth_showroom_id
+    requested_id = (data.get('showroom_id') or '').strip()
+    if requested_id and requested_id != showroom_id:
+        return jsonify({'error': 'Forbidden: cannot publish vehicles for another showroom.'}), 403
+
+    brand = (data.get('brand') or '').strip()
+    model = (data.get('model') or '').strip()
     price = data.get('price')
 
-    if not showroom_id or not brand or not model or price is None:
-        return jsonify({'error': 'Showroom ID, brand, model, and price are required.'}), 400
+    if not brand or not model or price is None:
+        return jsonify({'error': 'Brand, model, and price are required.'}), 400
+
+    try:
+        year_val = int(data.get('year', 2023))
+        price_val = float(price)
+        km_val = int(data.get('km_driven', 20000))
+        owners_val = int(data.get('owners', 1))
+        score_val = max(0, min(100, int(data.get('inspection_score', 98))))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid numeric value for year, price, km_driven, or owners.'}), 400
+
+    if price_val < 0 or km_val < 0 or year_val < 1990 or year_val > 2030:
+        return jsonify({'error': 'Vehicle year, price, or odometer value is out of valid range.'}), 400
 
     veh_id = f"veh-{uuid.uuid4().hex[:6]}"
     images = data.get('images', [])
     if isinstance(images, str):
         images = [images]
+    images = [str(u).strip() for u in (images or []) if _is_safe_url(str(u).strip())][:5]
     if not images:
         images = ["https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=1000&q=80"]
 
@@ -1022,20 +1680,20 @@ def add_showroom_vehicle():
         showroom_id,
         brand,
         model,
-        data.get('variant', 'Standard'),
-        int(data.get('year', 2023)),
-        float(price),
-        int(data.get('km_driven', 20000)),
-        data.get('fuel', 'Petrol'),
-        data.get('transmission', 'Automatic'),
-        int(data.get('owners', 1)),
-        data.get('color', 'Classic White'),
-        data.get('reg_number', 'KA 01 XX 0000'),
-        data.get('engine_cc', '1500 cc'),
-        data.get('description', 'Verified second-hand vehicle in excellent condition.'),
+        str(data.get('variant', 'Standard')).strip(),
+        year_val,
+        price_val,
+        km_val,
+        str(data.get('fuel', 'Petrol')).strip(),
+        str(data.get('transmission', 'Automatic')).strip(),
+        owners_val,
+        str(data.get('color', 'Classic White')).strip(),
+        str(data.get('reg_number', 'KA 01 XX 0000')).strip(),
+        str(data.get('engine_cc', '1500 cc')).strip(),
+        str(data.get('description', 'Verified second-hand vehicle in excellent condition.')).strip(),
         json.dumps(features),
         json.dumps(images),
-        int(data.get('inspection_score', 98)),
+        score_val,
         datetime.utcnow().isoformat()
     ))
     conn.commit()
@@ -1047,13 +1705,28 @@ def add_showroom_vehicle():
         'message': f"{brand} {model} has been uploaded to your showroom inventory and published on CarZoo!"
     }), 201
 
+
+ALLOWED_VEHICLE_STATUSES = {'Available', 'Reserved', 'Sold'}
+
+
 @app.route('/api/showroom/vehicles/<veh_id>', methods=['PUT', 'DELETE'])
+@require_showroom_auth
 def manage_showroom_vehicle(veh_id):
+    showroom_id = g.auth_showroom_id
     conn = get_db()
     cursor = conn.cursor()
 
+    cursor.execute("SELECT showroom_id FROM vehicles WHERE id = ?;", (veh_id,))
+    existing_veh = cursor.fetchone()
+    if not existing_veh:
+        conn.close()
+        return jsonify({'error': 'Vehicle not found.'}), 404
+    if existing_veh['showroom_id'] != showroom_id:
+        conn.close()
+        return jsonify({'error': 'Forbidden: you do not own this vehicle listing.'}), 403
+
     if request.method == 'DELETE':
-        cursor.execute("DELETE FROM vehicles WHERE id = ?;", (veh_id,))
+        cursor.execute("DELETE FROM vehicles WHERE id = ? AND showroom_id = ?;", (veh_id, showroom_id))
         conn.commit()
         conn.close()
         return jsonify({'success': True, 'message': 'Vehicle removed from inventory.'})
@@ -1076,57 +1749,84 @@ def manage_showroom_vehicle(veh_id):
     }
     for key, col in str_fields.items():
         if key in data and data[key] is not None:
+            val = str(data[key]).strip()
+            if key == 'status' and val not in ALLOWED_VEHICLE_STATUSES:
+                conn.close()
+                return jsonify({'error': 'Invalid vehicle status.'}), 400
             updates.append(f"{col} = ?")
-            params.append(str(data[key]).strip())
+            params.append(val)
 
-    if 'year' in data and data['year'] is not None:
-        updates.append("year = ?")
-        params.append(int(data['year']))
-    if 'price' in data and data['price'] is not None:
-        updates.append("price = ?")
-        params.append(float(data['price']))
-    if 'km_driven' in data and data['km_driven'] is not None:
-        updates.append("km_driven = ?")
-        params.append(int(data['km_driven']))
-    if 'owners' in data and data['owners'] is not None:
-        updates.append("owners = ?")
-        params.append(int(data['owners']))
+    try:
+        if 'year' in data and data['year'] is not None:
+            updates.append("year = ?")
+            params.append(int(data['year']))
+        if 'price' in data and data['price'] is not None:
+            updates.append("price = ?")
+            params.append(float(data['price']))
+        if 'km_driven' in data and data['km_driven'] is not None:
+            updates.append("km_driven = ?")
+            params.append(int(data['km_driven']))
+        if 'owners' in data and data['owners'] is not None:
+            updates.append("owners = ?")
+            params.append(int(data['owners']))
+    except (TypeError, ValueError):
+        conn.close()
+        return jsonify({'error': 'Invalid numeric field in update payload.'}), 400
+
     if 'features' in data and data['features'] is not None:
         raw_feats = data['features']
         feats_list = [f.strip() for f in raw_feats.split(',') if f.strip()] if isinstance(raw_feats, str) else list(raw_feats)
         updates.append("features_json = ?")
         params.append(json.dumps(feats_list))
     if 'images' in data and data['images'] is not None:
+        safe_imgs = [str(u).strip() for u in list(data['images']) if _is_safe_url(str(u).strip())][:5]
         updates.append("images_json = ?")
-        params.append(json.dumps(list(data['images'])))
+        params.append(json.dumps(safe_imgs))
 
     if updates:
-        params.append(veh_id)
-        cursor.execute(f"UPDATE vehicles SET {', '.join(updates)} WHERE id = ?;", params)
+        params.extend([veh_id, showroom_id])
+        cursor.execute(f"UPDATE vehicles SET {', '.join(updates)} WHERE id = ? AND showroom_id = ?;", params)
         conn.commit()
 
     conn.close()
     return jsonify({'success': True, 'message': 'Vehicle updated successfully.'})
 
+
+ALLOWED_ENQUIRY_STATUSES = {'New', 'Contacted', 'Test Drive Scheduled', 'Sale Closed'}
+
+
 @app.route('/api/showroom/enquiries', methods=['GET', 'PUT'])
+@require_showroom_auth
 def showroom_enquiries():
+    showroom_id = g.auth_showroom_id
     conn = get_db()
     cursor = conn.cursor()
 
     if request.method == 'PUT':
         data = request.get_json() or {}
-        enq_id = data.get('enquiry_id')
-        new_status = data.get('status', 'Contacted')
+        enq_id = (data.get('enquiry_id') or '').strip()
+        new_status = (data.get('status') or 'Contacted').strip()
+        if new_status not in ALLOWED_ENQUIRY_STATUSES:
+            conn.close()
+            return jsonify({'error': 'Invalid enquiry status.'}), 400
         if enq_id:
-            cursor.execute("UPDATE enquiries SET status = ? WHERE id = ?;", (new_status, enq_id))
+            cursor.execute("SELECT showroom_id FROM enquiries WHERE id = ?;", (enq_id,))
+            erow = cursor.fetchone()
+            if not erow:
+                conn.close()
+                return jsonify({'error': 'Enquiry not found.'}), 404
+            if erow['showroom_id'] != showroom_id:
+                conn.close()
+                return jsonify({'error': 'Forbidden: enquiry belongs to another showroom.'}), 403
+            cursor.execute("UPDATE enquiries SET status = ? WHERE id = ? AND showroom_id = ?;", (new_status, enq_id, showroom_id))
             conn.commit()
         conn.close()
         return jsonify({'success': True, 'message': 'Enquiry status updated.'})
 
-    showroom_id = request.args.get('showroom_id')
-    if not showroom_id:
+    requested_id = (request.args.get('showroom_id') or '').strip()
+    if requested_id and requested_id != showroom_id:
         conn.close()
-        return jsonify({'error': 'Showroom ID parameter is required.'}), 400
+        return jsonify({'error': 'Forbidden: cannot access another showroom enquiries.'}), 403
 
     cursor.execute("""
     SELECT e.id, e.vehicle_id, e.showroom_id, e.buyer_name, e.buyer_phone, e.buyer_email,
@@ -1328,8 +2028,150 @@ def normalize_buyer_phone(raw_phone: str) -> str:
     return digits[-10:] if len(digits) > 10 else digits
 
 
+def _serialize_buyer(row) -> dict:
+    keys = row.keys()
+    return {
+        'id': row['id'],
+        'name': row['name'],
+        'phone': row['phone'],
+        'email': row['email'],
+        'created_at': row['created_at'] or '',
+        'last_login_at': row['last_login_at'] or '',
+        'email_verified': bool(row['email_verified']) if 'email_verified' in keys else False,
+        'phone_verified': bool(row['phone_verified']) if 'phone_verified' in keys else False,
+        'firebase_linked': bool(row['firebase_uid']) if 'firebase_uid' in keys else False
+    }
+
+
+def _find_buyer_for_firebase(cursor, fb_user: dict):
+    cursor.execute("SELECT * FROM buyers WHERE firebase_uid = ?;", (fb_user['uid'],))
+    row = cursor.fetchone()
+    if row:
+        return row
+    if fb_user.get('email_verified') and fb_user.get('email'):
+        cursor.execute("SELECT * FROM buyers WHERE LOWER(TRIM(email)) = LOWER(?);", (fb_user['email'],))
+        row = cursor.fetchone()
+        if row:
+            return row
+    if fb_user.get('phone_verified') and fb_user.get('phone_number'):
+        digits = normalize_buyer_phone(fb_user['phone_number'])
+        if len(digits) >= 10:
+            cursor.execute("SELECT * FROM buyers;")
+            for candidate in cursor.fetchall():
+                if normalize_buyer_phone(candidate['phone']) == digits:
+                    return candidate
+    return None
+
+
+@app.route('/api/auth/firebase/buyer', methods=['POST'])
+@rate_limit(max_requests=25, window_seconds=60)
+def firebase_buyer_auth():
+    """
+    Authenticate/Register a Buyer using a verified Firebase ID Token (Email Verification or Phone OTP).
+    """
+    data = request.get_json(silent=True) or {}
+    id_token = _extract_bearer_token() or (data.get('id_token') or '').strip()
+    fb_user, err = verify_firebase_id_token(id_token, require_verified=True)
+    if err:
+        code, msg, status = err
+        return jsonify({'error': msg, 'code': code}), status
+
+    conn = get_db()
+    cursor = conn.cursor()
+    row = _find_buyer_for_firebase(cursor, fb_user)
+    now = datetime.utcnow().isoformat()
+
+    if row:
+        cursor.execute(
+            """
+            UPDATE buyers
+            SET firebase_uid = COALESCE(firebase_uid, ?),
+                email_verified = CASE WHEN ? = 1 THEN 1 ELSE email_verified END,
+                phone_verified = CASE WHEN ? = 1 THEN 1 ELSE phone_verified END,
+                last_login_at = ?
+            WHERE id = ?;
+            """,
+            (fb_user['uid'], int(fb_user['email_verified']), int(fb_user['phone_verified']), now, row['id'])
+        )
+        conn.commit()
+        cursor.execute("SELECT * FROM buyers WHERE id = ?;", (row['id'],))
+        updated = cursor.fetchone()
+        conn.close()
+        updated_ver = int(updated['token_version'] or 1) if 'token_version' in updated.keys() else 1
+        token = create_signed_token('buyer', updated['id'], {'firebase_uid': fb_user['uid'], 'ver': updated_ver})
+        return jsonify({'success': True, 'token': token, 'buyer': _serialize_buyer(updated)})
+
+    name = (data.get('name') or fb_user.get('name') or '').strip()
+    raw_phone = fb_user['phone_number'] if fb_user['phone_verified'] else (data.get('phone') or '').strip()
+    phone_digits = normalize_buyer_phone(raw_phone)
+    email = (fb_user['email'] if fb_user['email_verified'] else (data.get('email') or '').strip().lower())
+
+    if not name or len(phone_digits) < 10 or '@' not in email or '.' not in email.split('@')[-1]:
+        conn.close()
+        return jsonify({
+            'success': False,
+            'needs_profile_completion': True,
+            'code': 'PROFILE_COMPLETION_REQUIRED',
+            'verified_phone': phone_digits,
+            'verified_email': email,
+            'error': 'Please complete your Name, 10-digit Phone Number, and Email Address to finish registration.'
+        }), 200
+
+    cursor.execute("SELECT id, phone, email, firebase_uid FROM buyers;")
+    for existing in cursor.fetchall():
+        if normalize_buyer_phone(existing['phone']) == phone_digits or (existing['email'] or '').strip().lower() == email:
+            if existing['firebase_uid'] and existing['firebase_uid'] != fb_user['uid']:
+                conn.close()
+                return jsonify({'error': 'An account with this phone number or email already exists.'}), 409
+            cursor.execute(
+                """
+                UPDATE buyers
+                SET firebase_uid = ?,
+                    email_verified = CASE WHEN ? = 1 THEN 1 ELSE email_verified END,
+                    phone_verified = CASE WHEN ? = 1 THEN 1 ELSE phone_verified END,
+                    last_login_at = ?
+                WHERE id = ?;
+                """,
+                (fb_user['uid'], int(fb_user['email_verified']), int(fb_user['phone_verified']), now, existing['id'])
+            )
+            conn.commit()
+            cursor.execute("SELECT * FROM buyers WHERE id = ?;", (existing['id'],))
+            linked = cursor.fetchone()
+            conn.close()
+            linked_ver = int(linked['token_version'] or 1) if 'token_version' in linked.keys() else 1
+            token = create_signed_token('buyer', linked['id'], {'firebase_uid': fb_user['uid'], 'ver': linked_ver})
+            return jsonify({'success': True, 'token': token, 'buyer': _serialize_buyer(linked)})
+
+    buyer_id = f"buy-{uuid.uuid4().hex[:6]}"
+    cursor.execute(
+        """
+        INSERT INTO buyers (id, name, phone, email, password_hash, created_at, last_login_at, firebase_uid, email_verified, phone_verified)
+        VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?);
+        """,
+        (
+            buyer_id, name, phone_digits, email, now, now,
+            fb_user['uid'], int(fb_user['email_verified']), int(fb_user['phone_verified'])
+        )
+    )
+    conn.commit()
+    cursor.execute("SELECT * FROM buyers WHERE id = ?;", (buyer_id,))
+    created = cursor.fetchone()
+    conn.close()
+
+    created_ver = int(created['token_version'] or 1) if 'token_version' in created.keys() else 1
+    token = create_signed_token('buyer', created['id'], {'firebase_uid': fb_user['uid'], 'ver': created_ver})
+    return jsonify({'success': True, 'token': token, 'buyer': _serialize_buyer(created)}), 201
+
+
 @app.route('/api/buyer/signup', methods=['POST'])
+@rate_limit(max_requests=10, window_seconds=60)
 def buyer_signup():
+    if get_firebase_web_config()['configured'] or os.environ.get('CARZOO_STRICT_FIREBASE', '0') == '1':
+        return jsonify({
+            'error': 'Please sign up via Firebase Email Verification or Phone OTP.',
+            'code': 'USE_FIREBASE_AUTH'
+        }), 400
+
     data = request.get_json() or {}
     name = (data.get('name') or '').strip()
     phone = (data.get('phone') or '').strip()
@@ -1339,8 +2181,8 @@ def buyer_signup():
     digits = normalize_buyer_phone(phone)
     if not name or len(digits) < 10 or '@' not in email or '.' not in email.split('@')[-1]:
         return jsonify({'error': 'Please provide a valid full name, 10-digit phone number, and email address.'}), 400
-    if len(password) < 4:
-        return jsonify({'error': 'Password must be at least 4 characters long.'}), 400
+    if len(password) < 8:
+        return jsonify({'error': 'Password must be at least 8 characters long.'}), 400
 
     conn = get_db()
     cursor = conn.cursor()
@@ -1357,21 +2199,27 @@ def buyer_signup():
         (buyer_id, name, digits, email.lower(), hash_password(password), now, now)
     )
     conn.commit()
+    cursor.execute("SELECT * FROM buyers WHERE id = ?;", (buyer_id,))
+    created = cursor.fetchone()
     conn.close()
 
+    token = create_signed_token('buyer', buyer_id, {'ver': 1})
     return jsonify({
         'success': True,
-        'buyer': {
-            'id': buyer_id,
-            'name': name,
-            'phone': digits,
-            'email': email.lower()
-        }
+        'token': token,
+        'buyer': _serialize_buyer(created)
     }), 201
 
 
 @app.route('/api/buyer/login', methods=['POST'])
+@rate_limit(max_requests=15, window_seconds=60)
 def buyer_login():
+    if get_firebase_web_config()['configured'] or os.environ.get('CARZOO_STRICT_FIREBASE', '0') == '1':
+        return jsonify({
+            'error': 'Please log in via Firebase Email Verification or Phone OTP.',
+            'code': 'USE_FIREBASE_AUTH'
+        }), 400
+
     data = request.get_json() or {}
     identifier = (data.get('identifier') or data.get('email') or data.get('phone') or '').strip()
     password = (data.get('password') or '').strip()
@@ -1379,7 +2227,7 @@ def buyer_login():
     if not identifier:
         return jsonify({'error': 'Please enter your registered phone number or email.'}), 400
     if len(password) < 4:
-        return jsonify({'error': 'Please enter your password (minimum 4 characters).'}), 400
+        return jsonify({'error': 'Please enter your password.'}), 400
 
     id_digits = normalize_buyer_phone(identifier)
     is_email = '@' in identifier
@@ -1405,81 +2253,41 @@ def buyer_login():
         return jsonify({'error': 'No account found with that phone or email. Please Sign Up first.', 'code': 'NOT_FOUND'}), 404
 
     stored_hash = row['password_hash'] if 'password_hash' in row.keys() else None
-    if stored_hash:
-        if hash_password(password) != stored_hash:
-            conn.close()
-            return jsonify({'error': 'Incorrect password. Please try again.'}), 401
-    else:
-        # Upgrade legacy pre-password buyer row seamlessly on first password login
-        cursor.execute("UPDATE buyers SET password_hash = ? WHERE id = ?;", (hash_password(password), row['id']))
+    if not stored_hash:
+        conn.close()
+        return jsonify({'error': 'Account requires Firebase verification to sign in.', 'code': 'USE_FIREBASE_AUTH'}), 403
+
+    if not verify_password(stored_hash, password):
+        conn.close()
+        return jsonify({'error': 'Incorrect password. Please try again.'}), 401
 
     now = datetime.utcnow().isoformat()
-    cursor.execute("UPDATE buyers SET last_login_at = ? WHERE id = ?;", (now, row['id']))
+    if not stored_hash.startswith(('pbkdf2:', 'scrypt:')):
+        cursor.execute("UPDATE buyers SET password_hash = ?, last_login_at = ? WHERE id = ?;", (hash_password(password), now, row['id']))
+    else:
+        cursor.execute("UPDATE buyers SET last_login_at = ? WHERE id = ?;", (now, row['id']))
     conn.commit()
+    cursor.execute("SELECT * FROM buyers WHERE id = ?;", (row['id'],))
+    updated = cursor.fetchone()
     conn.close()
 
+    updated_ver = int(updated['token_version'] or 1) if 'token_version' in updated.keys() else 1
+    token = create_signed_token('buyer', updated['id'], {'ver': updated_ver})
     return jsonify({
         'success': True,
-        'buyer': {
-            'id': row['id'],
-            'name': row['name'],
-            'phone': row['phone'],
-            'email': row['email']
-        }
+        'token': token,
+        'buyer': _serialize_buyer(updated)
     })
 
 
 @app.route('/api/buyer/reset-password', methods=['POST'])
+@rate_limit(max_requests=10, window_seconds=60)
 def buyer_reset_password():
-    data = request.get_json() or {}
-    identifier = (data.get('identifier') or data.get('phone') or data.get('email') or '').strip()
-    email_alt = (data.get('email') or '').strip()
-    new_password = (data.get('new_password') or '').strip()
-
-    if not identifier:
-        return jsonify({'error': 'Please enter your registered phone number or email address.'}), 400
-    if len(new_password) < 4:
-        return jsonify({'error': 'New password must be at least 4 characters long.'}), 400
-
-    id_digits = normalize_buyer_phone(identifier)
-    conn = get_db()
-    cursor = conn.cursor()
-    row = None
-
-    if '@' in identifier:
-        cursor.execute("SELECT * FROM buyers WHERE LOWER(TRIM(email)) = LOWER(?);", (identifier,))
-        row = cursor.fetchone()
-    if not row and len(id_digits) >= 10:
-        cursor.execute("SELECT * FROM buyers;")
-        for candidate in cursor.fetchall():
-            if normalize_buyer_phone(candidate['phone']) == id_digits:
-                row = candidate
-                break
-    if not row and email_alt and '@' in email_alt:
-        cursor.execute("SELECT * FROM buyers WHERE LOWER(TRIM(email)) = LOWER(?);", (email_alt,))
-        row = cursor.fetchone()
-
-    if not row:
-        conn.close()
-        return jsonify({'error': 'No registered buyer account found for that phone number or email.'}), 404
-
-    now = datetime.utcnow().isoformat()
-    cursor.execute(
-        "UPDATE buyers SET password_hash = ?, last_login_at = ? WHERE id = ?;",
-        (hash_password(new_password), now, row['id'])
-    )
-    conn.commit()
-    conn.close()
-
+    """Disabled unauthenticated password reset; requires Firebase password reset email or Phone OTP verification."""
     return jsonify({
-        'success': True,
-        'buyer': {
-            'id': row['id'],
-            'name': row['name'],
-            'phone': row['phone'],
-            'email': row['email']
-        }
-    })
+        'error': 'Direct unauthenticated password reset is disabled for security. Use Firebase Forgot Password email link or Phone OTP login.',
+        'code': 'FIREBASE_RESET_REQUIRED'
+    }), 403
 
 
 def _find_buyer_row(cursor, buyer_id='', phone='', email=''):
@@ -1502,18 +2310,25 @@ def _find_buyer_row(cursor, buyer_id='', phone='', email=''):
 
 
 @app.route('/api/buyer/profile', methods=['GET', 'PUT'])
+@require_buyer_auth
 def buyer_profile():
+    auth_buyer_id = g.auth_buyer_id
     conn = get_db()
     cursor = conn.cursor()
 
-    if request.method == 'GET':
-        buyer_id = (request.args.get('buyer_id') or '').strip()
-        phone = (request.args.get('phone') or '').strip()
-        email = (request.args.get('email') or '').strip()
+    row = _find_buyer_row(cursor, buyer_id=auth_buyer_id)
+    if not row:
+        conn.close()
+        return jsonify({'error': 'Buyer account not found.'}), 404
 
-        row = _find_buyer_row(cursor, buyer_id=buyer_id, phone=phone, email=email)
-        lookup_phone = normalize_buyer_phone(row['phone'] if row else phone)
-        lookup_email = (row['email'] if row else email).strip().lower()
+    if request.method == 'GET':
+        requested_id = (request.args.get('buyer_id') or '').strip()
+        if requested_id and requested_id != auth_buyer_id:
+            conn.close()
+            return jsonify({'error': 'Forbidden: cannot view another buyer profile.'}), 403
+
+        lookup_phone = normalize_buyer_phone(row['phone'])
+        lookup_email = (row['email'] or '').strip().lower()
 
         cursor.execute("""
             SELECT e.id, e.vehicle_id, e.showroom_id, e.buyer_name, e.buyer_phone,
@@ -1555,22 +2370,15 @@ def buyer_profile():
             if len(enquiries) >= 25:
                 break
 
-        buyer_payload = None
-        if row:
-            buyer_payload = {
-                'id': row['id'],
-                'name': row['name'],
-                'phone': row['phone'],
-                'email': row['email'],
-                'created_at': row['created_at'] or '',
-                'last_login_at': row['last_login_at'] or ''
-            }
         conn.close()
-        return jsonify({'success': True, 'buyer': buyer_payload, 'enquiries': enquiries})
+        return jsonify({'success': True, 'buyer': _serialize_buyer(row), 'enquiries': enquiries})
 
-    # PUT: Update buyer profile details
     data = request.get_json() or {}
-    buyer_id = (data.get('buyer_id') or data.get('id') or '').strip()
+    requested_id = (data.get('buyer_id') or data.get('id') or '').strip()
+    if requested_id and requested_id != auth_buyer_id:
+        conn.close()
+        return jsonify({'error': 'Forbidden: cannot modify another buyer profile.'}), 403
+
     name = (data.get('name') or '').strip()
     phone = (data.get('phone') or '').strip()
     email = (data.get('email') or '').strip().lower()
@@ -1580,70 +2388,59 @@ def buyer_profile():
         conn.close()
         return jsonify({'error': 'Please provide a valid full name, 10-digit phone number, and email address.'}), 400
 
-    row = _find_buyer_row(cursor, buyer_id=buyer_id, phone=digits, email=email)
-    if not row:
-        conn.close()
-        return jsonify({'error': 'Buyer account not found.'}), 404
-
     cursor.execute("SELECT id, phone, email FROM buyers WHERE id != ?;", (row['id'],))
     for other in cursor.fetchall():
         if normalize_buyer_phone(other['phone']) == digits or (other['email'] or '').strip().lower() == email:
             conn.close()
             return jsonify({'error': 'Another account already uses that phone number or email address.'}), 409
 
+    email_changed = email != (row['email'] or '').strip().lower()
+    phone_changed = digits != normalize_buyer_phone(row['phone'])
+
     cursor.execute(
-        "UPDATE buyers SET name = ?, phone = ?, email = ? WHERE id = ?;",
-        (name, digits, email, row['id'])
+        """
+        UPDATE buyers
+        SET name = ?, phone = ?, email = ?,
+            email_verified = CASE WHEN ? = 1 THEN 0 ELSE email_verified END,
+            phone_verified = CASE WHEN ? = 1 THEN 0 ELSE phone_verified END
+        WHERE id = ?;
+        """,
+        (name, digits, email, int(email_changed), int(phone_changed), row['id'])
     )
     conn.commit()
-    cursor.execute("SELECT id, name, phone, email, created_at, last_login_at FROM buyers WHERE id = ?;", (row['id'],))
+    cursor.execute("SELECT * FROM buyers WHERE id = ?;", (row['id'],))
     updated = cursor.fetchone()
     conn.close()
 
-    return jsonify({
-        'success': True,
-        'buyer': {
-            'id': updated['id'],
-            'name': updated['name'],
-            'phone': updated['phone'],
-            'email': updated['email'],
-            'created_at': updated['created_at'] or '',
-            'last_login_at': updated['last_login_at'] or ''
-        }
-    })
+    return jsonify({'success': True, 'buyer': _serialize_buyer(updated)})
 
 
 SUBSCRIPTION_PLANS = {
-    'starter': {
-        'plan_code': 'starter',
-        'plan_name': 'Starter Showroom',
-        'billing_cycle': 'Monthly',
-        'price_inr': 1999,
-        'max_listings': 10
-    },
-    'pro': {
-        'plan_code': 'pro',
-        'plan_name': 'CarZoo Pro Partner',
-        'billing_cycle': 'Annual',
-        'price_inr': 14999,
+    'monthly': {
+        'plan_code': 'monthly',
+        'plan_name': '1 Month Plan',
+        'billing_cycle': '1 Month',
+        'price_inr': 125,
         'max_listings': 50
     },
-    'enterprise': {
-        'plan_code': 'enterprise',
-        'plan_name': 'Enterprise Multi-Hub',
-        'billing_cycle': 'Annual',
-        'price_inr': 34999,
+    'yearly': {
+        'plan_code': 'yearly',
+        'plan_name': 'Yearly Plan',
+        'billing_cycle': 'Yearly',
+        'price_inr': 1500,
         'max_listings': 250
     }
 }
 
 
 @app.route('/api/showroom/subscription', methods=['GET', 'POST'])
+@require_showroom_auth
 def showroom_subscription():
+    showroom_id = g.auth_showroom_id
     if request.method == 'GET':
-        showroom_id = request.args.get('showroom_id')
-        if not showroom_id:
-            return jsonify({'error': 'showroom_id is required'}), 400
+        requested_id = (request.args.get('showroom_id') or '').strip()
+        if requested_id and requested_id != showroom_id:
+            return jsonify({'error': 'Forbidden: cannot access another showroom subscription.'}), 403
         conn = get_db()
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM showroom_subscriptions WHERE showroom_id = ?;", (showroom_id,))
@@ -1653,7 +2450,7 @@ def showroom_subscription():
             renews_iso = f"{datetime.utcnow().year + 1}-{datetime.utcnow().month:02d}-{min(datetime.utcnow().day, 28):02d}"
             cursor.execute("""
             INSERT INTO showroom_subscriptions (showroom_id, plan_code, plan_name, billing_cycle, price_inr, max_listings, status, started_at, renews_at, updated_at)
-            VALUES (?, 'pro', 'CarZoo Pro Partner', 'Annual', 14999, 50, 'Active', ?, ?, ?);
+            VALUES (?, 'yearly', 'Yearly Plan', 'Yearly', 1500, 250, 'Active', ?, ?, ?);
             """, (showroom_id, now_iso[:10], renews_iso, now_iso))
             conn.commit()
             cursor.execute("SELECT * FROM showroom_subscriptions WHERE showroom_id = ?;", (showroom_id,))
@@ -1662,15 +2459,17 @@ def showroom_subscription():
         return jsonify({'success': True, 'subscription': dict(row), 'plans': list(SUBSCRIPTION_PLANS.values())})
 
     data = request.get_json() or {}
-    showroom_id = data.get('showroom_id')
+    requested_id = (data.get('showroom_id') or '').strip()
+    if requested_id and requested_id != showroom_id:
+        return jsonify({'error': 'Forbidden: cannot modify another showroom subscription.'}), 403
     plan_code = (data.get('plan_code') or '').strip().lower()
-    if not showroom_id or plan_code not in SUBSCRIPTION_PLANS:
-        return jsonify({'error': 'Valid showroom_id and plan_code are required.'}), 400
+    if plan_code not in SUBSCRIPTION_PLANS:
+        return jsonify({'error': 'Valid plan_code is required.'}), 400
 
     plan = SUBSCRIPTION_PLANS[plan_code]
     now = datetime.utcnow()
     now_iso = now.isoformat()
-    if plan['billing_cycle'] == 'Monthly':
+    if plan['billing_cycle'] in ('Monthly', '1 Month'):
         next_m = (now.month % 12) + 1
         next_y = now.year + (1 if now.month == 12 else 0)
         renews_iso = f"{next_y}-{next_m:02d}-{min(now.day, 28):02d}"
@@ -1701,16 +2500,18 @@ def showroom_subscription():
 
 
 @app.route('/api/public/enquire', methods=['POST'])
+@rate_limit(max_requests=12, window_seconds=60)
 def submit_buyer_enquiry():
     data = request.get_json() or {}
-    vehicle_id = data.get('vehicle_id')
-    buyer_name = data.get('buyer_name', '').strip()
-    buyer_phone = data.get('buyer_phone', '').strip()
-    message = data.get('message', '').strip()
-    preferred_date = data.get('preferred_date', '')
+    vehicle_id = (data.get('vehicle_id') or '').strip()
+    buyer_name = (data.get('buyer_name') or '').strip()[:100]
+    buyer_phone = (data.get('buyer_phone') or '').strip()[:25]
+    buyer_email = (data.get('buyer_email') or '').strip()[:120]
+    message = (data.get('message') or '').strip()[:500]
+    preferred_date = (data.get('preferred_date') or '').strip()[:40]
 
-    if not vehicle_id or not buyer_name or not buyer_phone:
-        return jsonify({'error': 'Vehicle ID, your name, and your mobile number are required.'}), 400
+    if not vehicle_id or not buyer_name or len(normalize_buyer_phone(buyer_phone)) < 10:
+        return jsonify({'error': 'Vehicle ID, your name, and a valid 10-digit mobile number are required.'}), 400
 
     conn = get_db()
     cursor = conn.cursor()
@@ -1733,7 +2534,7 @@ def submit_buyer_enquiry():
         showroom_id,
         buyer_name,
         buyer_phone,
-        data.get('buyer_email', ''),
+        buyer_email,
         preferred_date,
         message or 'Interested in this vehicle. Please call with inspection details.',
         datetime.utcnow().isoformat()
@@ -1759,19 +2560,33 @@ def submit_buyer_enquiry():
 # -------------------------------------------------------------
 # MAIN LAUNCHER
 # -------------------------------------------------------------
-if __name__ == '__main__':
-    port = int(os.environ.get("PORT", 5000))
+def run_server(port: int = None):
+    port = int(port or os.environ.get("PORT", 5000))
     ip = get_local_network_ip()
+    debug_mode = os.environ.get("FLASK_DEBUG", "0") == "1"
+    use_wsgi = (not debug_mode) and os.environ.get("CARZOO_WSGI", "1") == "1"
     print("=============================================================")
     print("  CARZOO: Two Connected Platforms Running on One Backend")
     print("=============================================================")
-    print(f"  [1] Public Buyer Marketplace: http://127.0.0.1:{port}/")
-    print(f"  [2] Showroom Partner Portal:  http://127.0.0.1:{port}/showroom")
+    print(f"  [1] Public Buyer Marketplace: http://127.0.0.1:{port}/people")
+    print(f"  [2] Showroom Partner Portal:  http://127.0.0.1:{port}/dealer")
     print("-------------------------------------------------------------")
-    print(f"  MOBILE PHONE WI-FI ACCESS (Open on phone browser):")
-    print(f"  >> Buyer App:    http://{ip}:{port}/")
-    print(f"  >> Showroom App: http://{ip}:{port}/showroom")
+    print("  MOBILE PHONE WI-FI ACCESS (Open on phone browser):")
+    print(f"  >> Buyer App:    http://{ip}:{port}/people")
+    print(f"  >> Showroom App: http://{ip}:{port}/dealer")
     print(f"  >> Mobile Hub:   http://{ip}:{port}/mobile")
     print("=============================================================")
-    app.run(host='0.0.0.0', port=port, debug=True)
+    if use_wsgi:
+        try:
+            from waitress import serve
+            print(f"  Serving via Waitress production WSGI on 0.0.0.0:{port}")
+            serve(app, host='0.0.0.0', port=port, threads=8)
+            return
+        except ImportError:
+            pass
+    app.run(host='0.0.0.0', port=port, debug=debug_mode)
+
+
+if __name__ == '__main__':
+    run_server()
 

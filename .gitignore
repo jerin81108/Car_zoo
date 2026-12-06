@@ -6,3 +6,12 @@ __pycache__/
 *.aligned.apk
 .vscode/
 .idea/
+.env
+backend/firebase-service-account.json
+backend/firebase-web-config.json
+backend/*firebase-adminsdk*.json
+backend/.secret_key
+backend/*.db
+carzoo_release.keystore
+static/uploads/*
+!static/uploads/.gitkeep

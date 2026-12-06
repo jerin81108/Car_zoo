@@ -21,8 +21,15 @@ var isAndroidApp = window.isAndroidApp;
 var storedApi = window.storedApi;
 var API_BASE = window.API_BASE;
 
+const escHtml = (v) => (window.CZSanitize ? window.CZSanitize.escapeHtml(v) : String(v == null ? '' : v));
+const safeUrl = (u, fb = '') => (window.CZSanitize ? window.CZSanitize.safeUrl(u, fb) : (u || fb));
+const safeTel = (p) => (window.CZSanitize ? window.CZSanitize.safeTel(p) : String(p || ''));
+
+try { localStorage.removeItem('carzoo_buyer_accounts'); } catch (e) {}
+
 const state = {
   buyerUser: JSON.parse(localStorage.getItem('carzoo_buyer_user') || 'null'),
+  buyerToken: localStorage.getItem('carzoo_buyer_token') || null,
   selectedDistrict: localStorage.getItem('carzoo_buyer_district') || 'All',
   vehicles: [],
   showrooms: [],
@@ -136,7 +143,7 @@ function populateShowroomDropdowns() {
   const select = document.getElementById('hero-showroom-select');
   if (select) {
     select.innerHTML = `<option value="All">All Certified Showrooms</option>` +
-      state.showrooms.map((s) => `<option value="${s.id}">${s.name} (${s.city})</option>`).join('');
+      state.showrooms.map((s) => `<option value="${escHtml(s.id)}">${escHtml(s.name)} (${escHtml(s.city)})</option>`).join('');
   }
 
   const carDrop = document.getElementById('search-car-dropdown');
@@ -146,10 +153,10 @@ function populateShowroomDropdowns() {
     const prevVal = carDrop.value || 'All';
     carDrop.innerHTML = `<option value="All">All Cars & Brands</option>` +
       `<optgroup label="Brands">` +
-      brands.map(b => `<option value="brand:${b}">${b}</option>`).join('') +
+      brands.map(b => `<option value="brand:${escHtml(b)}">${escHtml(b)}</option>`).join('') +
       `</optgroup>` +
       `<optgroup label="Models">` +
-      models.map(m => `<option value="model:${m}">${m}</option>`).join('') +
+      models.map(m => `<option value="model:${escHtml(m)}">${escHtml(m)}</option>`).join('') +
       `</optgroup>`;
     carDrop.value = Array.from(carDrop.options).some(o => o.value === prevVal) ? prevVal : 'All';
   }
@@ -435,28 +442,29 @@ function resetAllFilters() {
 // -------------------------------------------------------------
 function buildCarCardHTML(v) {
   const isWishlisted = state.wishlist.includes(v.id);
-  const imgUrl = v.images?.[0] || 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80';
+  const defaultCarImg = 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80';
+  const imgUrl = safeUrl(v.images?.[0], defaultCarImg);
   const emi = calculateEMI(v.price);
   const isSold = v.status === 'Sold';
 
   const sName = v.showroomName || 'Certified Showroom';
   const sCity = v.showroomCity || 'India';
   const sPhone = v.showroomPhone || '+91 98450 12345';
-  const telUrl = `tel:${sPhone}`;
+  const telUrl = `tel:${safeTel(sPhone)}`;
 
   return `
-    <article class="car-card ${isSold ? 'car-card-sold' : ''}" data-id="${v.id}">
+    <article class="car-card ${isSold ? 'car-card-sold' : ''}" data-id="${escHtml(v.id)}">
       <div class="car-card-media">
-        <img class="car-card-img" src="${imgUrl}" alt="${v.brand} ${v.model}" loading="lazy" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=800&q=80';" />
+        <img class="car-card-img" src="${escHtml(imgUrl)}" alt="${escHtml(v.brand)} ${escHtml(v.model)}" loading="lazy" onerror="this.onerror=null; this.src='${defaultCarImg}';" />
         
         <div class="media-badge-left">
-          <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${v.inspectionScore || 98}/100 Inspected</span>
+          <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${escHtml(v.inspectionScore || 98)}/100 Inspected</span>
           ${isSold ? `<span class="badge-pill badge-sold">${(window.CZIcons ? CZIcons.soldDot('cz-icon-sm') : '')} SOLD</span>` : ''}
         </div>
 
-        <span class="car-photo-badge">${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${v.images?.length || 1} Photos</span>
+        <span class="car-photo-badge">${(window.CZIcons ? CZIcons.camera('cz-icon-sm') : '')} ${escHtml(v.images?.length || 1)} Photos</span>
 
-        <button class="btn-wishlist-toggle ${isWishlisted ? 'active' : ''}" data-wishlist-id="${v.id}" title="${isWishlisted ? 'Remove from Saved' : 'Save to Wishlist'}" aria-label="Save to Wishlist">
+        <button class="btn-wishlist-toggle ${isWishlisted ? 'active' : ''}" data-wishlist-id="${escHtml(v.id)}" title="${isWishlisted ? 'Remove from Saved' : 'Save to Wishlist'}" aria-label="Save to Wishlist">
           <svg viewBox="0 0 24 24" style="width: 20px; height: 20px; fill: ${isWishlisted ? '#E2253E' : 'none'}; stroke: #E2253E; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;">
             <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
           </svg>
@@ -465,27 +473,27 @@ function buildCarCardHTML(v) {
 
       <div class="car-card-body">
         <div class="car-title-row">
-          <h3 class="car-title">${v.year} ${v.brand} ${v.model}</h3>
-          <div class="car-variant">${v.variant || 'Standard'}</div>
+          <h3 class="car-title">${escHtml(v.year)} ${escHtml(v.brand)} ${escHtml(v.model)}</h3>
+          <div class="car-variant">${escHtml(v.variant || 'Standard')}</div>
         </div>
 
         <div class="car-specs-summary">
-          <span class="spec-point">${formatKM(v.kmDriven)}</span>
+          <span class="spec-point">${escHtml(formatKM(v.kmDriven))}</span>
           <span class="spec-separator">•</span>
-          <span class="spec-point">${v.fuel}</span>
+          <span class="spec-point">${escHtml(v.fuel)}</span>
           <span class="spec-separator">•</span>
-          <span class="spec-point">${v.transmission}</span>
+          <span class="spec-point">${escHtml(v.transmission)}</span>
         </div>
         <div class="car-location-tag">
-          <span>${v.owners} Owner</span>
+          <span>${escHtml(v.owners)} Owner</span>
           <span class="spec-separator">•</span>
-          <span style="display: inline-flex; align-items: center; gap: 2px;">${(window.CZIcons ? CZIcons.location('cz-icon-xs cz-icon-rose') : '')} ${sCity}</span>
+          <span style="display: inline-flex; align-items: center; gap: 2px;">${(window.CZIcons ? CZIcons.location('cz-icon-xs cz-icon-rose') : '')} ${escHtml(sCity)}</span>
         </div>
 
         <div class="car-price-row">
           <div>
-            <div class="car-price">${formatPrice(v.price)}</div>
-            <div class="car-emi">EMI <strong>${emi}</strong></div>
+            <div class="car-price">${escHtml(formatPrice(v.price))}</div>
+            <div class="car-emi">EMI <strong>${escHtml(emi)}</strong></div>
           </div>
           <div class="car-warranty-badge">
             <span>${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} 1-Yr Warranty</span>
@@ -494,20 +502,20 @@ function buildCarCardHTML(v) {
 
         <!-- Verified Showroom Attribution Bar -->
         <div class="car-showroom-sub">
-          <span class="showroom-name-text">${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} <strong>${sName}</strong></span>
+          <span class="showroom-name-text">${(window.CZIcons ? CZIcons.building('cz-icon-sm cz-icon-gold') : '')} <strong>${escHtml(sName)}</strong></span>
           <span style="color: #10b981; margin-left: 4px; display: inline-flex; align-items: center; gap: 2px;" title="Verified Showroom Partner">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} Verified</span>
         </div>
 
         <!-- Direct Showroom Phone Contact Bar -->
         <div class="car-direct-contact-row">
-          <a href="${telUrl}" class="btn-card-call" title="Call Showroom Directly">
+          <a href="${escHtml(telUrl)}" class="btn-card-call" title="Call Showroom Directly">
             <span>${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} Call Showroom</span>
           </a>
         </div>
 
         <!-- Card Actions (Full Width Details) -->
         <div class="car-card-actions">
-          <button class="btn-card-primary btn-view-car" data-car-id="${v.id}" style="width: 100%; justify-content: center;">
+          <button class="btn-card-primary btn-view-car" data-car-id="${escHtml(v.id)}" style="width: 100%; justify-content: center;">
             <span>View Full Details</span>
             <span>→</span>
           </button>
@@ -667,37 +675,40 @@ function renderShowrooms() {
   const container = document.getElementById('showrooms-grid');
   if (!container) return;
 
+  const defaultBanner = 'https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=600&q=80';
+  const defaultLogo = 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=100&q=80';
+
   container.innerHTML = state.showrooms.map((s) => {
     const liveCars = state.vehicles.filter((v) => v.showroomId === s.id && v.status === 'Available').length;
 
     return `
-      <div class="showroom-card" data-showroom-id="${s.id}">
+      <div class="showroom-card" data-showroom-id="${escHtml(s.id)}">
         <div class="showroom-card-banner">
-          <img class="showroom-banner-img" src="${s.image || 'https://images.unsplash.com/photo-1580273916550-e323be2ae537?auto=format&fit=crop&w=600&q=80'}" alt="${s.name}" />
-          <img class="showroom-card-logo" src="${s.logo || 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?auto=format&fit=crop&w=100&q=80'}" alt="" />
+          <img class="showroom-banner-img" src="${escHtml(safeUrl(s.image, defaultBanner))}" alt="${escHtml(s.name)}" />
+          <img class="showroom-card-logo" src="${escHtml(safeUrl(s.logo, defaultLogo))}" alt="" />
         </div>
 
         <div class="showroom-card-body">
           <div style="display: flex; align-items: center; justify-content: space-between;">
             <h3 class="showroom-card-title">
-              <span>${s.name}</span>
+              <span>${escHtml(s.name)}</span>
               <span style="color: #10b981; font-size: 0.9rem;" title="Verified Showroom Partner">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')}</span>
             </h3>
-            <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${s.rating}</span>
+            <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${escHtml(s.rating)}</span>
           </div>
 
           <div class="showroom-card-loc">
-            <span style="display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} ${s.address}, ${s.city}</span>
+            <span style="display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} ${escHtml(s.address)}, ${escHtml(s.city)}</span>
           </div>
 
           <!-- Direct Showroom Phone -->
           <div class="showroom-contact-pills">
-            <a href="tel:${s.phone}" class="showroom-phone-pill" style="display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} ${s.phone}</a>
+            <a href="tel:${escHtml(safeTel(s.phone))}" class="showroom-phone-pill" style="display: inline-flex; align-items: center; gap: 5px;">${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} ${escHtml(s.phone)}</a>
           </div>
 
           <div class="showroom-card-footer">
             <span style="font-size: 0.8rem; color: var(--gold-glow); font-weight: 700;">${liveCars} Verified Cars Listed</span>
-            <button class="btn-showroom-filter" data-filter-showroom="${s.id}">
+            <button class="btn-showroom-filter" data-filter-showroom="${escHtml(s.id)}">
               Explore Cars →
             </button>
           </div>
@@ -766,7 +777,9 @@ async function openVehicleDetailModal(carId) {
   }
 
   const emi = calculateEMI(v.price);
-  const photos = v.images && v.images.length > 0 ? v.images : ['https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=1000&q=80'];
+  const defaultDetailImg = 'https://images.unsplash.com/photo-1542282088-72c9c27ed0cd?auto=format&fit=crop&w=1000&q=80';
+  const rawPhotos = v.images && v.images.length > 0 ? v.images : [defaultDetailImg];
+  const photos = rawPhotos.map((u) => safeUrl(u, defaultDetailImg));
 
   const showroomInfo = v.showroom || {
     name: v.showroomName || 'Certified Showroom',
@@ -776,7 +789,7 @@ async function openVehicleDetailModal(carId) {
     rating: 4.8
   };
 
-  const telUrl = `tel:${showroomInfo.phone}`;
+  const telUrl = `tel:${safeTel(showroomInfo.phone)}`;
 
   container.innerHTML = `
     <div class="detail-modal-layout">
@@ -785,22 +798,22 @@ async function openVehicleDetailModal(carId) {
         <div class="detail-title-row">
           <div>
             <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap;">
-              <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${v.inspectionScore || 98}/100 Inspected</span>
+              <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${escHtml(v.inspectionScore || 98)}/100 Inspected</span>
               <span class="badge-pill" style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981; font-size: 0.65rem; padding: 2px 6px;">1-Yr Warranty</span>
             </div>
-            <h2 class="detail-title">${v.year} ${v.brand} ${v.model}</h2>
-            <div class="detail-variant">${v.variant || 'Standard Edition'}</div>
+            <h2 class="detail-title">${escHtml(v.year)} ${escHtml(v.brand)} ${escHtml(v.model)}</h2>
+            <div class="detail-variant">${escHtml(v.variant || 'Standard Edition')}</div>
           </div>
           <div class="detail-price-box">
-            <div class="detail-price-main">${formatPrice(v.price)}</div>
-            <div class="detail-emi-sub">EMI from <strong>${emi}</strong></div>
+            <div class="detail-price-main">${escHtml(formatPrice(v.price))}</div>
+            <div class="detail-emi-sub">EMI from <strong>${escHtml(emi)}</strong></div>
           </div>
         </div>
 
         <!-- 1-Tap Quick Action Button (Call Showroom) -->
         <div class="detail-direct-action-bar">
-          <a href="${telUrl}" class="btn-detail-contact btn-detail-call">
-            ${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} <span>Call Showroom (${showroomInfo.phone})</span>
+          <a href="${escHtml(telUrl)}" class="btn-detail-contact btn-detail-call">
+            ${(window.CZIcons ? CZIcons.phone('cz-icon-sm cz-icon-blue') : '')} <span>Call Showroom (${escHtml(showroomInfo.phone)})</span>
           </a>
         </div>
       </div>
@@ -810,14 +823,14 @@ async function openVehicleDetailModal(carId) {
         <!-- Left: Gallery & Specs -->
         <div class="detail-gallery-col">
           <div class="detail-main-img-box">
-            <img id="detail-active-img" src="${photos[0]}" alt="${v.brand} ${v.model}" />
+            <img id="detail-active-img" src="${escHtml(photos[0])}" alt="${escHtml(v.brand)} ${escHtml(v.model)}" />
             <span class="detail-score-tag">${photos.length} Photos</span>
           </div>
 
           <div class="detail-thumbnails-row">
             ${photos.map((img, i) => `
-              <div class="detail-thumb-item ${i === 0 ? 'active' : ''}" data-thumb-src="${img}">
-                <img src="${img}" alt="" />
+              <div class="detail-thumb-item ${i === 0 ? 'active' : ''}" data-thumb-src="${escHtml(img)}">
+                <img src="${escHtml(img)}" alt="" />
               </div>
             `).join('')}
           </div>
@@ -828,14 +841,14 @@ async function openVehicleDetailModal(carId) {
               ${(window.CZIcons ? CZIcons.car('cz-icon-sm cz-icon-gold') : '')} Vehicle Specifications
             </h4>
             <div class="spec-grid-compact">
-              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.speed('cz-icon-sm cz-icon-gold') : '')} KM Driven</span><span class="spec-val">${formatKM(v.kmDriven)}</span></div>
-              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.fuel('cz-icon-sm') : '')} Fuel</span><span class="spec-val">${v.fuel}</span></div>
-              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} Trans.</span><span class="spec-val">${v.transmission}</span></div>
-              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.user('cz-icon-sm') : '')} Owner</span><span class="spec-val">${v.owners} Owner</span></div>
-              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.palette('cz-icon-sm') : '')} Color</span><span class="spec-val">${v.color || 'Metallic'}</span></div>
-              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.document('cz-icon-sm') : '')} Reg RTO</span><span class="spec-val">${v.regNumber || 'Verified'}</span></div>
-              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} Engine</span><span class="spec-val">${v.engineCC || '1500 cc'}</span></div>
-              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} Location</span><span class="spec-val">${showroomInfo.city}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.speed('cz-icon-sm cz-icon-gold') : '')} KM Driven</span><span class="spec-val">${escHtml(formatKM(v.kmDriven))}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.fuel('cz-icon-sm') : '')} Fuel</span><span class="spec-val">${escHtml(v.fuel)}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.transmission('cz-icon-sm') : '')} Trans.</span><span class="spec-val">${escHtml(v.transmission)}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.user('cz-icon-sm') : '')} Owner</span><span class="spec-val">${escHtml(v.owners)} Owner</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.palette('cz-icon-sm') : '')} Color</span><span class="spec-val">${escHtml(v.color || 'Metallic')}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.document('cz-icon-sm') : '')} Reg RTO</span><span class="spec-val">${escHtml(v.regNumber || 'Verified')}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.car('cz-icon-sm') : '')} Engine</span><span class="spec-val">${escHtml(v.engineCC || '1500 cc')}</span></div>
+              <div class="spec-row"><span class="spec-lbl">${(window.CZIcons ? CZIcons.location('cz-icon-sm cz-icon-rose') : '')} Location</span><span class="spec-val">${escHtml(showroomInfo.city)}</span></div>
             </div>
           </div>
         </div>
@@ -847,10 +860,10 @@ async function openVehicleDetailModal(carId) {
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
               <div>
                 <div style="font-size: 0.68rem; color: #E2253E; font-weight: 800; text-transform: uppercase;">Certified Showroom Partner</div>
-                <div style="font-size: 1.05rem; font-weight: 800; color: #163459;">${showroomInfo.name}</div>
-                <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">${showroomInfo.address || showroomInfo.city}, ${showroomInfo.city}</div>
+                <div style="font-size: 1.05rem; font-weight: 800; color: #163459;">${escHtml(showroomInfo.name)}</div>
+                <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">${escHtml(showroomInfo.address || showroomInfo.city)}, ${escHtml(showroomInfo.city)}</div>
               </div>
-              <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${showroomInfo.rating || 4.8}</span>
+              <span class="badge-pill badge-score">${(window.CZIcons ? CZIcons.star('cz-icon-gold cz-icon-fill cz-icon-sm') : '')} ${escHtml(showroomInfo.rating || 4.8)}</span>
             </div>
           </div>
 
@@ -865,13 +878,13 @@ async function openVehicleDetailModal(carId) {
           <!-- Overview & Features -->
           <div style="margin-top: 14px;">
             <h4 style="font-family: var(--font-display); font-size: 0.95rem; color: #163459; margin-bottom: 6px;">Vehicle Overview</h4>
-            <p style="font-size: 0.82rem; color: #265075; line-height: 1.5;">${v.description}</p>
+            <p style="font-size: 0.82rem; color: #265075; line-height: 1.5;">${escHtml(v.description)}</p>
           </div>
 
           <div style="margin-top: 12px;">
             <h4 style="font-family: var(--font-display); font-size: 0.92rem; color: #163459; margin-bottom: 6px;">Key Features</h4>
             <div class="detail-features-grid">
-              ${(v.features || []).map((f) => `<span class="feature-chip">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} ${f}</span>`).join('')}
+              ${(v.features || []).map((f) => `<span class="feature-chip">${(window.CZIcons ? CZIcons.check('cz-icon-sm cz-icon-emerald') : '')} ${escHtml(f)}</span>`).join('')}
             </div>
           </div>
 
@@ -881,10 +894,10 @@ async function openVehicleDetailModal(carId) {
             <div id="enq-submit-feedback" style="display:none; padding: 9px 12px; border-radius: 8px; font-size: 0.8rem; font-weight: 600; margin: 8px 0;"></div>
             <form id="public-enquiry-form">
               <div class="form-group" style="margin-bottom: 8px;">
-                <input type="text" id="enq-buyer-name" class="form-input" placeholder="Your Name *" value="${(state.buyerUser && state.buyerUser.name) ? state.buyerUser.name : ''}" required style="padding: 8px 12px; font-size: 0.8rem;" />
+                <input type="text" id="enq-buyer-name" class="form-input" placeholder="Your Name *" value="${escHtml((state.buyerUser && state.buyerUser.name) ? state.buyerUser.name : '')}" required style="padding: 8px 12px; font-size: 0.8rem;" />
               </div>
               <div class="form-group" style="margin-bottom: 8px;">
-                <input type="tel" id="enq-buyer-phone" class="form-input" placeholder="Mobile Phone Number *" value="${(state.buyerUser && state.buyerUser.phone) ? state.buyerUser.phone : ''}" required style="padding: 8px 12px; font-size: 0.8rem;" />
+                <input type="tel" id="enq-buyer-phone" class="form-input" placeholder="Mobile Phone Number *" value="${escHtml((state.buyerUser && state.buyerUser.phone) ? state.buyerUser.phone : '')}" required style="padding: 8px 12px; font-size: 0.8rem;" />
               </div>
               <div class="form-group" style="margin-bottom: 8px;">
                 <input type="text" id="enq-buyer-msg" class="form-input" placeholder="Write your enquiry message (optional)" style="padding: 8px 12px; font-size: 0.8rem;" />
@@ -1408,7 +1421,7 @@ function populateDynamicFilterOptions() {
     const sortedBrands = Object.keys(counts).sort((a, b) => a.localeCompare(b));
     brandsList.innerHTML = sortedBrands.map((brand) => {
       const isChecked = state.filters.brands.includes(brand) ? 'checked' : '';
-      return `<label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="${brand}" ${isChecked}><span>${brand}</span><span class="count">(${counts[brand]})</span></label>`;
+      return `<label class="filter-checkbox-item"><input type="checkbox" name="filter-brand" value="${escHtml(brand)}" ${isChecked}><span>${escHtml(brand)}</span><span class="count">(${counts[brand]})</span></label>`;
     }).join('');
 
     // Re-bind checkbox change listeners for newly generated brand items
@@ -1583,16 +1596,29 @@ function renderBuyerAuthGate() {
 }
 
 let buyerLoginWired = false;
+let buyerOtpConfirmation = null;
+let pendingFirebaseProfile = null;
+let pendingFirebaseIdToken = '';
 
 function resetBuyerAuthUI() {
   clearBuyerAuthFeedback();
-  ['buyer-signin-password', 'buyer-signup-password', 'buyer-reset-password'].forEach((pid) => {
+  buyerOtpConfirmation = null;
+  pendingFirebaseProfile = null;
+  pendingFirebaseIdToken = '';
+  ['buyer-signin-password', 'buyer-signup-password', 'buyer-otp-code'].forEach((pid) => {
     const inp = document.getElementById(pid);
     if (inp) {
       inp.value = '';
-      inp.type = 'password';
+      if (pid.includes('password')) inp.type = 'password';
     }
   });
+  const otpGroup = document.getElementById('buyer-otp-code-group');
+  if (otpGroup) otpGroup.style.display = 'none';
+  const sendOtpBtn = document.getElementById('btn-buyer-send-otp');
+  if (sendOtpBtn) {
+    sendOtpBtn.disabled = false;
+    sendOtpBtn.innerHTML = '<span>Send 6-Digit OTP</span><span>→</span>';
+  }
   const loginBtn = document.getElementById('btn-buyer-login-submit');
   if (loginBtn) {
     loginBtn.disabled = false;
@@ -1601,12 +1627,12 @@ function resetBuyerAuthUI() {
   const signupBtn = document.getElementById('btn-buyer-signup-submit');
   if (signupBtn) {
     signupBtn.disabled = false;
-    signupBtn.innerHTML = '<span>Create Account &amp; Continue</span><span>→</span>';
+    signupBtn.innerHTML = '<span>Create Account &amp; Verify Email</span><span>→</span>';
   }
   const resetBtn = document.getElementById('btn-buyer-reset-submit');
   if (resetBtn) {
     resetBtn.disabled = false;
-    resetBtn.innerHTML = '<span>Reset Password &amp; Login</span><span>→</span>';
+    resetBtn.innerHTML = '<span>Send Password Reset Link</span><span>→</span>';
   }
   switchBuyerAuthMode('login', false);
 }
@@ -1627,38 +1653,66 @@ function clearBuyerAuthFeedback() {
 
 function switchBuyerAuthMode(mode = 'login', keepFeedback = false) {
   const isSignup = mode === 'signup';
+  const isPhone = mode === 'phone';
+  const isVerifyEmail = mode === 'verify-email';
+  const isCompleteProfile = mode === 'complete-profile';
   const isReset = mode === 'reset';
-  const isLogin = !isSignup && !isReset;
+  const isLogin = !isSignup && !isPhone && !isVerifyEmail && !isCompleteProfile && !isReset;
 
   const tabLogin = document.getElementById('tab-buyer-login');
   const tabSignup = document.getElementById('tab-buyer-signup');
+  const tabPhone = document.getElementById('tab-buyer-phone');
   const loginForm = document.getElementById('buyer-login-form');
   const signupForm = document.getElementById('buyer-signup-form');
+  const phoneForm = document.getElementById('buyer-phone-form');
+  const verifyPanel = document.getElementById('buyer-verify-email-panel');
+  const completeForm = document.getElementById('buyer-complete-profile-form');
   const resetForm = document.getElementById('buyer-reset-form');
   const titleEl = document.getElementById('buyer-auth-title');
   const subEl = document.getElementById('buyer-auth-sub');
 
   if (tabLogin) {
-    tabLogin.classList.toggle('active', !isSignup);
-    tabLogin.setAttribute('aria-selected', String(!isSignup));
+    tabLogin.classList.toggle('active', isLogin || isReset);
+    tabLogin.setAttribute('aria-selected', String(isLogin || isReset));
   }
   if (tabSignup) {
-    tabSignup.classList.toggle('active', isSignup);
-    tabSignup.setAttribute('aria-selected', String(isSignup));
+    tabSignup.classList.toggle('active', isSignup || isVerifyEmail);
+    tabSignup.setAttribute('aria-selected', String(isSignup || isVerifyEmail));
   }
+  if (tabPhone) {
+    tabPhone.classList.toggle('active', isPhone || isCompleteProfile);
+    tabPhone.setAttribute('aria-selected', String(isPhone || isCompleteProfile));
+  }
+
   if (loginForm) loginForm.style.display = isLogin ? 'flex' : 'none';
   if (signupForm) signupForm.style.display = isSignup ? 'flex' : 'none';
+  if (phoneForm) phoneForm.style.display = isPhone ? 'flex' : 'none';
+  if (verifyPanel) verifyPanel.style.display = isVerifyEmail ? 'flex' : 'none';
+  if (completeForm) completeForm.style.display = isCompleteProfile ? 'flex' : 'none';
   if (resetForm) resetForm.style.display = isReset ? 'flex' : 'none';
 
   if (titleEl) {
-    titleEl.textContent = isReset ? 'Reset Password' : (isSignup ? 'Buyer Sign Up' : 'Buyer Login');
+    if (isVerifyEmail) titleEl.textContent = 'Verify Your Email';
+    else if (isCompleteProfile) titleEl.textContent = 'Complete Your Profile';
+    else if (isPhone) titleEl.textContent = 'Phone OTP Login';
+    else if (isReset) titleEl.textContent = 'Reset Password';
+    else if (isSignup) titleEl.textContent = 'Buyer Sign Up';
+    else titleEl.textContent = 'Buyer Login';
   }
   if (subEl) {
-    subEl.textContent = isReset
-      ? 'Enter your registered phone number or email to set a new password.'
-      : (isSignup
-        ? 'Create your buyer account once — your details will be saved for faster logins.'
-        : 'Welcome back! Log in with your saved phone number or email to continue.');
+    if (isVerifyEmail) {
+      subEl.textContent = 'Click the verification link sent to your email before entering the marketplace.';
+    } else if (isCompleteProfile) {
+      subEl.textContent = 'Your phone is verified! Add your name and email once to finish setup.';
+    } else if (isPhone) {
+      subEl.textContent = 'Verify your mobile number instantly with a 6-digit Firebase SMS OTP.';
+    } else if (isReset) {
+      subEl.textContent = 'Enter your registered email address to receive a Firebase password reset link.';
+    } else if (isSignup) {
+      subEl.textContent = 'Create your verified buyer account with email verification.';
+    } else {
+      subEl.textContent = 'Sign in with your verified email & password or switch to Phone OTP.';
+    }
   }
   if (!keepFeedback) clearBuyerAuthFeedback();
 }
@@ -1668,14 +1722,26 @@ function normalizePhoneDigits(raw) {
   return d.length > 10 ? d.slice(-10) : d;
 }
 
-async function fetchAuthJSON(url, payload, timeoutMs = 5500, method = 'POST') {
+async function getBuyerAuthHeaders(extra = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extra };
+  let token = state.buyerToken || localStorage.getItem('carzoo_buyer_token') || '';
+  if (!token && window.CZFirebase) {
+    token = await window.CZFirebase.getFreshIdToken().catch(() => '');
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function fetchAuthJSON(url, payload, timeoutMs = 8000, method = 'POST', authHeaders = {}) {
   const controller = new AbortController();
   const tid = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: payload !== undefined ? JSON.stringify(payload) : undefined,
       signal: controller.signal
     });
     const data = await res.json().catch(() => ({}));
@@ -1685,50 +1751,34 @@ async function fetchAuthJSON(url, payload, timeoutMs = 5500, method = 'POST') {
   }
 }
 
-function getCachedBuyerAccounts() {
-  try {
-    const raw = localStorage.getItem('carzoo_buyer_accounts');
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (err) {
-    return [];
-  }
-}
-
-function saveCachedBuyerAccount(buyer, password = '') {
-  try {
-    const accounts = getCachedBuyerAccounts();
-    const normPhone = normalizePhoneDigits(buyer.phone);
-    const normEmail = (buyer.email || '').trim().toLowerCase();
-    const idx = accounts.findIndex((a) =>
-      (normPhone && normalizePhoneDigits(a.phone) === normPhone) ||
-      (normEmail && (a.email || '').trim().toLowerCase() === normEmail)
-    );
-    const entry = {
-      id: buyer.id,
-      name: buyer.name,
-      phone: buyer.phone,
-      email: buyer.email,
-      password: password || (idx >= 0 ? accounts[idx].password : '')
-    };
-    if (idx >= 0) accounts[idx] = entry;
-    else accounts.push(entry);
-    localStorage.setItem('carzoo_buyer_accounts', JSON.stringify(accounts));
-  } catch (err) {}
-}
-
-function completeBuyerAuthSuccess(buyerProfile) {
+function completeBuyerAuthSuccess(buyerProfile, token = '') {
   state.buyerUser = buyerProfile;
+  if (token) {
+    state.buyerToken = token;
+    try { localStorage.setItem('carzoo_buyer_token', token); } catch (err) {}
+  }
   state.buyerEnquiries = [];
   buyerProfileEditing = false;
   try {
     localStorage.setItem('carzoo_buyer_user', JSON.stringify(buyerProfile));
+    localStorage.removeItem('carzoo_buyer_accounts');
   } catch (err) {}
   clearBuyerAuthFeedback();
   renderBuyerAuthGate();
   switchBuyerTab('explore');
   loadMarketplaceData();
   window.scrollTo(0, 0);
+}
+
+async function exchangeFirebaseBuyerToken(idToken, profileMeta = {}) {
+  const { res, data } = await fetchAuthJSON(
+    `${API_BASE}/api/auth/firebase/buyer`,
+    { id_token: idToken, ...profileMeta },
+    8000,
+    'POST',
+    { Authorization: `Bearer ${idToken}` }
+  );
+  return { res, data };
 }
 
 function wireBuyerLoginForm() {
@@ -1738,6 +1788,10 @@ function wireBuyerLoginForm() {
   if (!loginForm && !signupForm) return;
   buyerLoginWired = true;
 
+  if (window.CZFirebase) {
+    window.CZFirebase.init().catch(() => {});
+  }
+
   document.getElementById('tab-buyer-login')?.addEventListener('click', () => {
     switchBuyerAuthMode('login');
     document.getElementById('buyer-signin-identifier')?.focus();
@@ -1745,6 +1799,10 @@ function wireBuyerLoginForm() {
   document.getElementById('tab-buyer-signup')?.addEventListener('click', () => {
     switchBuyerAuthMode('signup');
     document.getElementById('buyer-signup-name')?.focus();
+  });
+  document.getElementById('tab-buyer-phone')?.addEventListener('click', () => {
+    switchBuyerAuthMode('phone');
+    document.getElementById('buyer-otp-phone')?.focus();
   });
   document.getElementById('btn-go-buyer-signup')?.addEventListener('click', () => {
     switchBuyerAuthMode('signup');
@@ -1754,12 +1812,15 @@ function wireBuyerLoginForm() {
     switchBuyerAuthMode('login');
     document.getElementById('buyer-signin-identifier')?.focus();
   });
+  document.getElementById('btn-buyer-verify-back')?.addEventListener('click', () => {
+    switchBuyerAuthMode('login');
+  });
   document.getElementById('btn-go-buyer-reset')?.addEventListener('click', () => {
     const idVal = document.getElementById('buyer-signin-identifier')?.value.trim() || '';
     const resetIdEl = document.getElementById('buyer-reset-identifier');
-    if (resetIdEl && idVal) resetIdEl.value = idVal;
+    if (resetIdEl && idVal.includes('@')) resetIdEl.value = idVal;
     switchBuyerAuthMode('reset');
-    (idVal ? document.getElementById('buyer-reset-password') : resetIdEl)?.focus();
+    resetIdEl?.focus();
   });
   document.getElementById('btn-back-buyer-login')?.addEventListener('click', () => {
     switchBuyerAuthMode('login');
@@ -1780,6 +1841,7 @@ function wireBuyerLoginForm() {
 
   switchBuyerAuthMode('login');
 
+  // 1. Email Login Form
   if (loginForm) {
     loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1791,85 +1853,67 @@ function wireBuyerLoginForm() {
       const password = (pwEl?.value || '').trim();
       const btn = document.getElementById('btn-buyer-login-submit');
 
-      if (!identifier) {
-        showBuyerAuthFeedback('Please enter your registered Phone Number or Email.');
+      if (!identifier || !identifier.includes('@')) {
+        showBuyerAuthFeedback('Please enter your registered Email Address (or use the Phone OTP tab).');
         idEl?.focus();
         return;
       }
-      if (!identifier.includes('@') && normalizePhoneDigits(identifier).length < 10) {
-        showBuyerAuthFeedback('Please enter a valid 10-digit Phone Number or Email address.');
-        idEl?.focus();
-        return;
-      }
-      if (password.length < 4) {
-        showBuyerAuthFeedback('Please enter your password (at least 4 characters).');
+      if (password.length < 6) {
+        showBuyerAuthFeedback('Please enter your password (at least 6 characters).');
         pwEl?.focus();
         return;
       }
 
       if (btn) {
         btn.disabled = true;
-        btn.innerHTML = '<span>Logging in...</span>';
+        btn.innerHTML = '<span>Signing in...</span>';
       }
-
-      let buyerProfile = null;
-      let handledError = false;
 
       try {
-        const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/login`, { identifier, password });
-        if (res.ok && data && data.buyer) {
-          buyerProfile = data.buyer;
-          saveCachedBuyerAccount(buyerProfile, password);
-        } else {
-          handledError = true;
-          if (res.status === 404 || data.code === 'NOT_FOUND') {
-            if (identifier.includes('@')) {
-              const emailIn = document.getElementById('buyer-signup-email');
-              if (emailIn) emailIn.value = identifier;
-            } else {
-              const phoneIn = document.getElementById('buyer-signup-phone');
-              if (phoneIn) phoneIn.value = identifier;
+        if (window.CZFirebase) await window.CZFirebase.init();
+        if (window.CZFirebase && window.CZFirebase.isConfigured()) {
+          const fbRes = await window.CZFirebase.signInWithEmail(identifier, password);
+          if (!fbRes.emailVerified) {
+            pendingFirebaseIdToken = fbRes.idToken;
+            const txtEl = document.getElementById('buyer-verify-email-text');
+            if (txtEl) {
+              txtEl.textContent = `Your email (${identifier}) is not verified yet. Check your inbox for the Firebase verification link, then tap Continue.`;
             }
-            switchBuyerAuthMode('signup', true);
-            showBuyerAuthFeedback('No buyer account found for those details. Please sign up once to save your info.', 'info');
-            document.getElementById('buyer-signup-name')?.focus();
-          } else {
-            showBuyerAuthFeedback(data.error || 'Incorrect phone/email or password. Please try again.');
-            pwEl?.focus();
+            switchBuyerAuthMode('verify-email', true);
+            showBuyerAuthFeedback('Email verification required before logging in.', 'info');
+            return;
           }
+          const { res, data } = await exchangeFirebaseBuyerToken(fbRes.idToken);
+          if (res.ok && data && data.buyer) {
+            completeBuyerAuthSuccess(data.buyer, data.token || fbRes.idToken);
+            return;
+          }
+          if (data && data.needs_profile_completion) {
+            pendingFirebaseIdToken = fbRes.idToken;
+            switchBuyerAuthMode('complete-profile', true);
+            return;
+          }
+          showBuyerAuthFeedback((data && data.error) || 'Could not sign in with Firebase.');
+        } else {
+          const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/login`, { identifier, password });
+          if (res.ok && data && data.buyer) {
+            completeBuyerAuthSuccess(data.buyer, data.token || '');
+            return;
+          }
+          showBuyerAuthFeedback((data && data.error) || 'Incorrect email or password.');
         }
       } catch (err) {
-        const normDigits = normalizePhoneDigits(identifier);
-        const normEmail = identifier.toLowerCase();
-        const cached = getCachedBuyerAccounts().find((a) =>
-          (normDigits && normalizePhoneDigits(a.phone) === normDigits) ||
-          (a.email && a.email.trim().toLowerCase() === normEmail)
-        );
-        if (cached && (!cached.password || cached.password === password)) {
-          buyerProfile = { id: cached.id, name: cached.name, phone: cached.phone, email: cached.email };
-        } else if (cached) {
-          handledError = true;
-          showBuyerAuthFeedback('Incorrect password for this account.');
-          pwEl?.focus();
-        } else {
-          handledError = true;
-          switchBuyerAuthMode('signup', true);
-          showBuyerAuthFeedback('No saved account found offline. Please sign up first.', 'info');
-          document.getElementById('buyer-signup-name')?.focus();
+        showBuyerAuthFeedback(err?.message || 'Unable to sign in. Please check your credentials and connection.');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<span>Login to Marketplace</span><span>→</span>';
         }
-      }
-
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<span>Login to Marketplace</span><span>→</span>';
-      }
-
-      if (buyerProfile && !handledError) {
-        completeBuyerAuthSuccess(buyerProfile);
       }
     });
   }
 
+  // 2. Email Sign Up Form + Verification Email
   if (signupForm) {
     signupForm.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1882,7 +1926,7 @@ function wireBuyerLoginForm() {
 
       const name = (nameEl?.value || '').trim();
       const phone = (phoneEl?.value || '').trim();
-      const email = (emailEl?.value || '').trim();
+      const email = (emailEl?.value || '').trim().toLowerCase();
       const password = (pwEl?.value || '').trim();
       const btn = document.getElementById('btn-buyer-signup-submit');
 
@@ -1902,8 +1946,8 @@ function wireBuyerLoginForm() {
         emailEl?.focus();
         return;
       }
-      if (password.length < 4) {
-        showBuyerAuthFeedback('Please create a password with at least 4 characters.');
+      if (password.length < 8) {
+        showBuyerAuthFeedback('Please create a password with at least 8 characters.');
         pwEl?.focus();
         return;
       }
@@ -1913,58 +1957,189 @@ function wireBuyerLoginForm() {
         btn.innerHTML = '<span>Creating account...</span>';
       }
 
-      let buyerProfile = null;
-      let handledError = false;
-
       try {
-        const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/signup`, { name, phone: digits, email, password });
-        if (res.ok && data && data.buyer) {
-          buyerProfile = data.buyer;
-          saveCachedBuyerAccount(buyerProfile, password);
-        } else {
-          handledError = true;
-          if (res.status === 409 || data.code === 'ALREADY_EXISTS') {
-            const idIn = document.getElementById('buyer-signin-identifier');
-            if (idIn) idIn.value = digits || email;
-            const pwIn = document.getElementById('buyer-signin-password');
-            if (pwIn) pwIn.value = '';
-            switchBuyerAuthMode('login', true);
-            showBuyerAuthFeedback('Account already exists! Please log in or tap Forgot Password.', 'info');
-            pwIn?.focus();
-          } else {
-            showBuyerAuthFeedback(data.error || 'Could not create account. Please check your details.');
+        if (window.CZFirebase) await window.CZFirebase.init();
+        if (window.CZFirebase && window.CZFirebase.isConfigured()) {
+          const fbRes = await window.CZFirebase.signUpWithEmail(email, password, name);
+          pendingFirebaseProfile = { name, phone: digits, email };
+          pendingFirebaseIdToken = fbRes.idToken;
+          if (fbRes.emailVerified) {
+            const { res, data } = await exchangeFirebaseBuyerToken(fbRes.idToken, pendingFirebaseProfile);
+            if (res.ok && data && data.buyer) {
+              completeBuyerAuthSuccess(data.buyer, data.token || fbRes.idToken);
+              return;
+            }
           }
+          const txtEl = document.getElementById('buyer-verify-email-text');
+          if (txtEl) {
+            txtEl.textContent = `Verification link sent to ${email}. Click the link in your inbox, then tap Continue below.`;
+          }
+          switchBuyerAuthMode('verify-email', true);
+          showBuyerAuthFeedback('Verification email sent! Please verify your inbox.', 'info');
+        } else {
+          const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/signup`, { name, phone: digits, email, password });
+          if (res.ok && data && data.buyer) {
+            completeBuyerAuthSuccess(data.buyer, data.token || '');
+            return;
+          }
+          showBuyerAuthFeedback((data && data.error) || 'Could not create account.');
         }
       } catch (err) {
-        const normEmail = email.toLowerCase();
-        const existing = getCachedBuyerAccounts().find((a) =>
-          normalizePhoneDigits(a.phone) === digits ||
-          (a.email && a.email.trim().toLowerCase() === normEmail)
-        );
-        if (existing) {
-          handledError = true;
-          const idIn = document.getElementById('buyer-signin-identifier');
-          if (idIn) idIn.value = digits || email;
-          switchBuyerAuthMode('login', true);
-          showBuyerAuthFeedback('Account already exists locally! Please log in with your password.', 'info');
-          document.getElementById('buyer-signin-password')?.focus();
-        } else {
-          buyerProfile = { id: `buy-${Date.now()}`, name, phone: digits, email: email.toLowerCase() };
-          saveCachedBuyerAccount(buyerProfile, password);
+        showBuyerAuthFeedback(err?.message || 'Could not create account. Please try again.');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<span>Create Account &amp; Verify Email</span><span>→</span>';
         }
-      }
-
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<span>Create Account &amp; Continue</span><span>→</span>';
-      }
-
-      if (buyerProfile && !handledError) {
-        completeBuyerAuthSuccess(buyerProfile);
       }
     });
   }
 
+  // 2b. Email Verification Check & Resend
+  document.getElementById('btn-buyer-check-verified')?.addEventListener('click', async () => {
+    clearBuyerAuthFeedback();
+    try {
+      const check = await window.CZFirebase.checkEmailVerified();
+      if (!check.emailVerified) {
+        showBuyerAuthFeedback('Email is not verified yet. Please open the link in your inbox (or spam folder) and try again.');
+        return;
+      }
+      const { res, data } = await exchangeFirebaseBuyerToken(check.idToken, pendingFirebaseProfile || {});
+      if (res.ok && data && data.buyer) {
+        completeBuyerAuthSuccess(data.buyer, data.token || check.idToken);
+      } else if (data && data.needs_profile_completion) {
+        pendingFirebaseIdToken = check.idToken;
+        switchBuyerAuthMode('complete-profile', true);
+      } else {
+        showBuyerAuthFeedback((data && data.error) || 'Verification check failed.');
+      }
+    } catch (err) {
+      showBuyerAuthFeedback(err?.message || 'Unable to verify email status.');
+    }
+  });
+
+  document.getElementById('btn-buyer-resend-verify')?.addEventListener('click', async () => {
+    clearBuyerAuthFeedback();
+    try {
+      await window.CZFirebase.resendVerificationEmail();
+      showBuyerAuthFeedback('Verification email resent! Please check your inbox.', 'info');
+    } catch (err) {
+      showBuyerAuthFeedback(err?.message || 'Could not resend verification email.');
+    }
+  });
+
+  // 3. Phone OTP Form
+  const phoneForm = document.getElementById('buyer-phone-form');
+  document.getElementById('btn-buyer-send-otp')?.addEventListener('click', async () => {
+    clearBuyerAuthFeedback();
+    const phoneInput = document.getElementById('buyer-otp-phone');
+    const sendBtn = document.getElementById('btn-buyer-send-otp');
+    const rawPhone = (phoneInput?.value || '').trim();
+
+    if (normalizePhoneDigits(rawPhone).length < 10) {
+      showBuyerAuthFeedback('Please enter a valid 10-digit mobile number.');
+      phoneInput?.focus();
+      return;
+    }
+
+    if (sendBtn) {
+      sendBtn.disabled = true;
+      sendBtn.innerHTML = '<span>Sending OTP...</span>';
+    }
+
+    try {
+      await window.CZFirebase.init();
+      if (!window.CZFirebase.isConfigured()) {
+        showBuyerAuthFeedback('Firebase Web SDK is not configured yet. Add your Web App config to backend/firebase-web-config.json.');
+        return;
+      }
+      const res = await window.CZFirebase.sendPhoneOtp(rawPhone, 'buyer-recaptcha-container');
+      buyerOtpConfirmation = res.confirmationResult;
+      const otpGroup = document.getElementById('buyer-otp-code-group');
+      if (otpGroup) otpGroup.style.display = 'block';
+      showBuyerAuthFeedback(`6-digit OTP sent to ${res.phoneNumber}.`, 'info');
+      document.getElementById('buyer-otp-code')?.focus();
+    } catch (err) {
+      showBuyerAuthFeedback(err?.message || 'Failed to send OTP. Please check your phone number and Firebase configuration.');
+    } finally {
+      if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.innerHTML = '<span>Resend OTP</span><span>→</span>';
+      }
+    }
+  });
+
+  if (phoneForm) {
+    phoneForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearBuyerAuthFeedback();
+      const otpCode = (document.getElementById('buyer-otp-code')?.value || '').trim();
+      const verifyBtn = document.getElementById('btn-buyer-verify-otp');
+
+      if (!buyerOtpConfirmation) {
+        showBuyerAuthFeedback('Tap "Send 6-Digit OTP" first.');
+        return;
+      }
+
+      if (verifyBtn) {
+        verifyBtn.disabled = true;
+        verifyBtn.innerHTML = '<span>Verifying OTP...</span>';
+      }
+
+      try {
+        const otpRes = await window.CZFirebase.verifyPhoneOtp(buyerOtpConfirmation, otpCode);
+        const { res, data } = await exchangeFirebaseBuyerToken(otpRes.idToken);
+        if (res.ok && data && data.buyer) {
+          completeBuyerAuthSuccess(data.buyer, data.token || otpRes.idToken);
+          return;
+        }
+        if (data && data.needs_profile_completion) {
+          pendingFirebaseIdToken = otpRes.idToken;
+          pendingFirebaseProfile = { phone: normalizePhoneDigits(otpRes.phoneNumber) };
+          switchBuyerAuthMode('complete-profile', true);
+          showBuyerAuthFeedback('Phone verified! Enter your name and email to finish.', 'info');
+          return;
+        }
+        showBuyerAuthFeedback((data && data.error) || 'OTP verification failed.');
+      } catch (err) {
+        showBuyerAuthFeedback(err?.message || 'Invalid OTP code. Please try again.');
+      } finally {
+        if (verifyBtn) {
+          verifyBtn.disabled = false;
+          verifyBtn.innerHTML = '<span>Verify OTP &amp; Continue</span><span>→</span>';
+        }
+      }
+    });
+  }
+
+  // 3b. Complete profile after first Phone OTP login
+  document.getElementById('buyer-complete-profile-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    clearBuyerAuthFeedback();
+    const name = (document.getElementById('buyer-complete-name')?.value || '').trim();
+    const email = (document.getElementById('buyer-complete-email')?.value || '').trim().toLowerCase();
+    if (!name || !email.includes('@') || !email.split('@')[1].includes('.')) {
+      showBuyerAuthFeedback('Please enter your Full Name and valid Email Address.');
+      return;
+    }
+    try {
+      const idToken = pendingFirebaseIdToken || await window.CZFirebase.getFreshIdToken();
+      const { res, data } = await exchangeFirebaseBuyerToken(idToken, {
+        ...(pendingFirebaseProfile || {}),
+        name,
+        email
+      });
+      if (res.ok && data && data.buyer) {
+        completeBuyerAuthSuccess(data.buyer, data.token || idToken);
+      } else {
+        showBuyerAuthFeedback((data && data.error) || 'Could not save buyer profile.');
+      }
+    } catch (err) {
+      showBuyerAuthFeedback(err?.message || 'Unable to complete registration.');
+    }
+  });
+
+  // 4. Forgot Password (Firebase Password Reset Link)
   const resetForm = document.getElementById('buyer-reset-form');
   if (resetForm) {
     resetForm.addEventListener('submit', async (e) => {
@@ -1972,68 +2147,36 @@ function wireBuyerLoginForm() {
       clearBuyerAuthFeedback();
 
       const idEl = document.getElementById('buyer-reset-identifier');
-      const pwEl = document.getElementById('buyer-reset-password');
-
-      const identifier = (idEl?.value || '').trim();
-      const newPassword = (pwEl?.value || '').trim();
+      const email = (idEl?.value || '').trim().toLowerCase();
       const btn = document.getElementById('btn-buyer-reset-submit');
 
-      const digits = normalizePhoneDigits(identifier);
-      if (!identifier || (!identifier.includes('@') && digits.length < 10)) {
-        showBuyerAuthFeedback('Please enter your registered 10-digit Phone Number or Email.');
+      if (!email || !email.includes('@') || !email.split('@')[1].includes('.')) {
+        showBuyerAuthFeedback('Please enter your registered Email Address.');
         idEl?.focus();
-        return;
-      }
-      if (newPassword.length < 4) {
-        showBuyerAuthFeedback('New password must be at least 4 characters long.');
-        pwEl?.focus();
         return;
       }
 
       if (btn) {
         btn.disabled = true;
-        btn.innerHTML = '<span>Updating password...</span>';
+        btn.innerHTML = '<span>Sending reset link...</span>';
       }
-
-      let buyerProfile = null;
-      let handledError = false;
 
       try {
-        const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/reset-password`, {
-          identifier,
-          new_password: newPassword
-        });
-        if (res.ok && data && data.buyer) {
-          buyerProfile = data.buyer;
-          saveCachedBuyerAccount(buyerProfile, newPassword);
-        } else {
-          handledError = true;
-          showBuyerAuthFeedback(data.error || 'No registered buyer account found for that phone number or email.');
+        await window.CZFirebase.init();
+        if (!window.CZFirebase.isConfigured()) {
+          showBuyerAuthFeedback('Firebase Web SDK is not configured yet. Use Phone OTP or configure Firebase Web App config.');
+          return;
         }
+        await window.CZFirebase.sendPasswordReset(email);
+        switchBuyerAuthMode('login', true);
+        showBuyerAuthFeedback(`Password reset link sent to ${email}. Check your inbox.`, 'info');
       } catch (err) {
-        const accounts = getCachedBuyerAccounts();
-        const normEmail = identifier.toLowerCase();
-        const idx = accounts.findIndex((a) =>
-          (digits.length >= 10 && normalizePhoneDigits(a.phone) === digits) ||
-          (identifier.includes('@') && (a.email || '').trim().toLowerCase() === normEmail)
-        );
-        if (idx >= 0) {
-          accounts[idx].password = newPassword;
-          localStorage.setItem('carzoo_buyer_accounts', JSON.stringify(accounts));
-          buyerProfile = { id: accounts[idx].id, name: accounts[idx].name, phone: accounts[idx].phone, email: accounts[idx].email };
-        } else {
-          handledError = true;
-          showBuyerAuthFeedback('Could not reach server to reset password. Please check connection.');
+        showBuyerAuthFeedback(err?.message || 'Could not send password reset email.');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<span>Send Password Reset Link</span><span>→</span>';
         }
-      }
-
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<span>Reset Password &amp; Login</span><span>→</span>';
-      }
-
-      if (buyerProfile && !handledError) {
-        completeBuyerAuthSuccess(buyerProfile);
       }
     });
   }
@@ -2172,7 +2315,7 @@ function renderInspectionTeam() {
   container.innerHTML = `
     <div class="inspection-section-label">
       <span>Nearby Inspection Team</span>
-      <span class="inspection-section-pill nearby">${dist}</span>
+      <span class="inspection-section-pill nearby">${escHtml(dist)}</span>
     </div>
     <div class="inspection-team-grid">
       ${nearbyHubs.map((h) => buildInspectorCardHTML(h, true)).join('')}
@@ -2261,11 +2404,9 @@ async function fetchBuyerProfileData() {
   const user = state.buyerUser;
   if (!user) return;
   try {
-    const qs = new URLSearchParams();
-    if (user.id) qs.set('buyer_id', user.id);
-    if (user.phone) qs.set('phone', user.phone);
-    if (user.email) qs.set('email', user.email);
-    const res = await fetch(`${API_BASE}/api/buyer/profile?${qs.toString()}`);
+    const authHeaders = await getBuyerAuthHeaders();
+    if (!authHeaders.Authorization) return;
+    const res = await fetch(`${API_BASE}/api/buyer/profile`, { headers: authHeaders });
     if (!res.ok) return;
     const data = await res.json();
     if (data && data.buyer) {
@@ -2473,10 +2614,20 @@ function wireBuyerProfileEvents() {
     if (unifiedWelcome) {
       document.querySelector('#view-buyer .btn-header-logout')?.click();
     } else {
+      const tok = state.buyerToken || localStorage.getItem('carzoo_buyer_token') || '';
+      if (tok) {
+        fetch(`${API_BASE}/api/auth/logout`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${tok}` }
+        }).catch(() => {});
+      }
       try {
         localStorage.removeItem('carzoo_buyer_user');
+        localStorage.removeItem('carzoo_buyer_token');
       } catch (e) {}
+      if (window.CZFirebase) window.CZFirebase.signOut();
       state.buyerUser = null;
+      state.buyerToken = null;
       buyerProfileEditing = false;
       renderBuyerAuthGate();
     }
@@ -2531,12 +2682,13 @@ function wireBuyerProfileEvents() {
 
     let updatedBuyer = { ...(state.buyerUser || {}), name, phone: digits, email };
     try {
+      const authHeaders = await getBuyerAuthHeaders();
       const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/profile`, {
         buyer_id: state.buyerUser?.id || '',
         name,
         phone: digits,
         email
-      }, 5500, 'PUT');
+      }, 5500, 'PUT', authHeaders);
       if (!res.ok) {
         if (saveBtn) {
           saveBtn.disabled = false;
@@ -2558,7 +2710,6 @@ function wireBuyerProfileEvents() {
       localStorage.setItem('carzoo_buyer_user', JSON.stringify(updatedBuyer));
       localStorage.setItem('carzoo_buyer_district', district);
     } catch (err) {}
-    saveCachedBuyerAccount(updatedBuyer, '');
 
     const topSelect = document.getElementById('buyer-district-select');
     if (topSelect) topSelect.value = district;

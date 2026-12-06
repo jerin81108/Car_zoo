@@ -584,8 +584,9 @@
           </div>
 
           <div class="buyer-auth-tabs" role="tablist" aria-label="Buyer Authentication Mode">
-            <button type="button" id="tab-buyer-login" class="buyer-auth-tab active" role="tab" aria-selected="true">Login</button>
-            <button type="button" id="tab-buyer-signup" class="buyer-auth-tab" role="tab" aria-selected="false">Sign Up</button>
+            <button type="button" id="tab-buyer-login" class="buyer-auth-tab active" role="tab" aria-selected="true">Email Login</button>
+            <button type="button" id="tab-buyer-signup" class="buyer-auth-tab" role="tab" aria-selected="false">Email Sign Up</button>
+            <button type="button" id="tab-buyer-phone" class="buyer-auth-tab" role="tab" aria-selected="false">Phone OTP</button>
           </div>
 
           <div id="buyer-auth-feedback" class="buyer-auth-feedback" role="alert"></div>
@@ -593,14 +594,14 @@
           <!-- Returning Buyer Login Form -->
           <form id="buyer-login-form" class="portal-form" autocomplete="off" novalidate>
             <div class="form-group">
-              <label class="form-label" for="buyer-signin-identifier">Phone Number or Email *</label>
-              <input type="text" id="buyer-signin-identifier" name="buyer_identifier" class="form-input" placeholder="e.g. 98450 12345 or rahul@example.com" required autocomplete="off" />
+              <label class="form-label" for="buyer-signin-identifier">Registered Email *</label>
+              <input type="email" id="buyer-signin-identifier" name="buyer_identifier" class="form-input" placeholder="e.g. rahul@example.com" required autocomplete="email" />
             </div>
 
             <div class="form-group">
               <label class="form-label" for="buyer-signin-password">Password *</label>
               <div class="buyer-password-wrap">
-                <input type="password" id="buyer-signin-password" name="buyer_password" class="form-input" placeholder="Enter your password" required autocomplete="off" />
+                <input type="password" id="buyer-signin-password" name="buyer_password" class="form-input" placeholder="Enter your password" required autocomplete="current-password" />
                 <button type="button" class="btn-toggle-password" data-target="buyer-signin-password" aria-label="Show password">
                   <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                 </button>
@@ -622,25 +623,74 @@
             </div>
           </form>
 
-          <!-- Forgot / Reset Buyer Password Form -->
-          <form id="buyer-reset-form" class="portal-form" style="display: none;" autocomplete="off" novalidate>
+          <!-- Phone OTP Verification Form (Firebase) -->
+          <form id="buyer-phone-form" class="portal-form" style="display: none;" autocomplete="off" novalidate>
             <div class="form-group">
-              <label class="form-label" for="buyer-reset-identifier">Registered Phone Number or Email *</label>
-              <input type="text" id="buyer-reset-identifier" name="buyer_reset_identifier" class="form-input" placeholder="e.g. 98450 12345 or rahul@example.com" required autocomplete="off" />
+              <label class="form-label" for="buyer-otp-phone">Mobile Number (OTP Verification) *</label>
+              <input type="tel" id="buyer-otp-phone" class="form-input" placeholder="e.g. 98450 12345 or +919845012345" required autocomplete="tel" />
             </div>
 
-            <div class="form-group">
-              <label class="form-label" for="buyer-reset-password">New Password *</label>
-              <div class="buyer-password-wrap">
-                <input type="password" id="buyer-reset-password" name="buyer_new_password" class="form-input" placeholder="Minimum 4 characters" required autocomplete="new-password" />
-                <button type="button" class="btn-toggle-password" data-target="buyer-reset-password" aria-label="Show password">
-                  <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                </button>
+            <div id="buyer-recaptcha-container"></div>
+
+            <button type="button" id="btn-buyer-send-otp" class="btn-portal-primary" style="width: 100%; margin-top: 4px; padding: 12px 20px; border-radius: 10px;">
+              <span>Send 6-Digit OTP</span>
+              <span>→</span>
+            </button>
+
+            <div id="buyer-otp-code-group" style="display: none; margin-top: 12px;">
+              <div class="form-group">
+                <label class="form-label" for="buyer-otp-code">Enter 6-Digit OTP *</label>
+                <input type="text" id="buyer-otp-code" class="form-input" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code" />
               </div>
+              <button type="submit" id="btn-buyer-verify-otp" class="btn-portal-primary" style="width: 100%; padding: 12px 20px; border-radius: 10px;">
+                <span>Verify OTP &amp; Continue</span>
+                <span>→</span>
+              </button>
+            </div>
+          </form>
+
+          <!-- Complete Profile After First Phone OTP Sign-In -->
+          <form id="buyer-complete-profile-form" class="portal-form" style="display: none;" novalidate>
+            <div class="form-group">
+              <label class="form-label" for="buyer-complete-name">Full Name *</label>
+              <input type="text" id="buyer-complete-name" class="form-input" placeholder="e.g. Rahul Sharma" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="buyer-complete-email">Email Address *</label>
+              <input type="email" id="buyer-complete-email" class="form-input" placeholder="e.g. rahul@example.com" required />
+            </div>
+            <button type="submit" id="btn-buyer-complete-submit" class="btn-portal-primary" style="width: 100%; padding: 12px 20px; border-radius: 10px;">
+              <span>Save &amp; Enter Marketplace</span>
+              <span>→</span>
+            </button>
+          </form>
+
+          <!-- Email Verification Waiting Panel -->
+          <div id="buyer-verify-email-panel" class="portal-form" style="display: none; text-align: center;">
+            <p id="buyer-verify-email-text" style="font-size: 0.88rem; color: #1E293B; line-height: 1.5; margin: 0 0 12px 0;">
+              We sent a verification link to your email address. Click the link in your inbox, then tap Continue below.
+            </p>
+            <button type="button" id="btn-buyer-check-verified" class="btn-portal-primary" style="width: 100%; padding: 12px 20px; border-radius: 10px;">
+              <span>I've Verified My Email — Continue</span>
+              <span>→</span>
+            </button>
+            <button type="button" id="btn-buyer-resend-verify" class="buyer-auth-switch-link" style="margin: 10px auto 0; display: inline-block;">
+              Resend Verification Email
+            </button>
+            <div class="buyer-auth-switch-row">
+              <button type="button" id="btn-buyer-verify-back" class="buyer-auth-switch-link">Back to Login</button>
+            </div>
+          </div>
+
+          <!-- Forgot / Reset Buyer Password Form (Firebase Reset Email) -->
+          <form id="buyer-reset-form" class="portal-form" style="display: none;" autocomplete="off" novalidate>
+            <div class="form-group">
+              <label class="form-label" for="buyer-reset-identifier">Registered Email Address *</label>
+              <input type="email" id="buyer-reset-identifier" name="buyer_reset_identifier" class="form-input" placeholder="e.g. rahul@example.com" required autocomplete="email" />
             </div>
 
             <button type="submit" id="btn-buyer-reset-submit" class="btn-portal-primary" style="width: 100%; margin-top: 8px; padding: 12px 20px; border-radius: 10px;">
-              <span>Reset Password &amp; Login</span>
+              <span>Send Password Reset Link</span>
               <span>→</span>
             </button>
 
@@ -670,7 +720,7 @@
             <div class="form-group">
               <label class="form-label" for="buyer-signup-password">Create Password *</label>
               <div class="buyer-password-wrap">
-                <input type="password" id="buyer-signup-password" class="form-input" placeholder="Minimum 4 characters" required autocomplete="new-password" />
+                <input type="password" id="buyer-signup-password" class="form-input" placeholder="Minimum 8 characters" required autocomplete="new-password" />
                 <button type="button" class="btn-toggle-password" data-target="buyer-signup-password" aria-label="Show password">
                   <svg class="cz-icon cz-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                 </button>
@@ -678,7 +728,7 @@
             </div>
 
             <button type="submit" id="btn-buyer-signup-submit" class="btn-portal-primary" style="width: 100%; margin-top: 8px; padding: 12px 20px; border-radius: 10px;">
-              <span>Create Account &amp; Continue</span>
+              <span>Create Account &amp; Verify Email</span>
               <span>→</span>
             </button>
 
@@ -1458,6 +1508,7 @@
   <script src="static/js/pwa.js"></script>
   <script src="static/js/mockData.js"></script>
   <script src="static/js/compress.js"></script>
+  <script src="static/js/firebase-auth.js"></script>
   <script src="static/js/buyer.js"></script>
   <script src="static/js/showroom.js"></script>
 
@@ -1544,7 +1595,7 @@
         toast.className = 'portal-toast';
         document.body.appendChild(toast);
       }
-      toast.innerHTML = msg;
+      toast.textContent = msg;
       toast.classList.add('show');
       setTimeout(() => {
         toast.classList.remove('show');
@@ -1696,6 +1747,10 @@
         e.preventDefault();
         const action = logoutBtn.getAttribute('data-action');
         if (action === 'dealer-logout') {
+          const tok = (window.showroomState && window.showroomState.token) || localStorage.getItem('carzoo_showroom_token') || '';
+          if (tok) {
+            fetch(`${window.API_BASE || ''}/api/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${tok}` } }).catch(() => {});
+          }
           try {
             localStorage.removeItem('carzoo_showroom_token');
             localStorage.removeItem('carzoo_showroom_data');
@@ -1705,13 +1760,20 @@
             window.showroomState.showroom = null;
           }
         } else {
+          const tok = (window.buyerState && window.buyerState.buyerToken) || localStorage.getItem('carzoo_buyer_token') || '';
+          if (tok) {
+            fetch(`${window.API_BASE || ''}/api/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${tok}` } }).catch(() => {});
+          }
           try {
             localStorage.removeItem('carzoo_buyer_user');
+            localStorage.removeItem('carzoo_buyer_token');
           } catch(err) {}
           if (window.buyerState) {
             window.buyerState.buyerUser = null;
+            window.buyerState.buyerToken = null;
           }
         }
+        if (window.CZFirebase) window.CZFirebase.signOut();
         try {
           localStorage.removeItem('carzoo_preferred_role');
         } catch(err) {}

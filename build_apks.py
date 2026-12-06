@@ -467,14 +467,21 @@ def build_unified_carzoo_apk(target_apk_path):
     print(f"Zipalign succeeded: {temp_aligned} ({os.path.getsize(temp_aligned):,} bytes)")
 
     # Step 2: Dual-Sign (v1 + v2 + v3) using official Android SDK apksigner.bat
+    ks_pass = os.environ.get("CARZOO_KEYSTORE_PASS", "").strip()
+    key_pass = os.environ.get("CARZOO_KEY_PASS", "").strip() or ks_pass
+    if not ks_pass:
+        import getpass
+        ks_pass = getpass.getpass("Enter Android release keystore password: ")
+        key_pass = getpass.getpass("Enter key password (leave blank if same): ") or ks_pass
+
     print(f"Signing APK using official Android SDK apksigner: {APKSIGNER}")
     sign_cmd = [
         APKSIGNER,
         "sign",
         "--ks", KEYSTORE,
-        "--ks-key-alias", "carzoo",
-        "--ks-pass", "pass:password123",
-        "--key-pass", "pass:password123",
+        "--ks-key-alias", os.environ.get("CARZOO_KEY_ALIAS", "carzoo"),
+        "--ks-pass", f"pass:{ks_pass}",
+        "--key-pass", f"pass:{key_pass}",
         "--min-sdk-version", "21",
         "--v1-signing-enabled", "true",
         "--v2-signing-enabled", "true",
