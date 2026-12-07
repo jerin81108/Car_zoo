@@ -12,5 +12,9 @@ echo.
 echo Launching CarZoo in browser...
 timeout /t 2 >nul
 start "" "http://127.0.0.1:5000/"
-python server.py
+if exist "%~dp0..\.venv\Scripts\python.exe" (
+    "%~dp0..\.venv\Scripts\python.exe" "%~dp0server.py"
+) else (
+    python "%~dp0server.py"
+)
 pause

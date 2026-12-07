@@ -3,7 +3,7 @@
  * Enables standalone fullscreen mobile app installation on Android and iOS.
  */
 
-const CACHE_NAME = 'carzoo-pwa-v8';
+const CACHE_NAME = 'carzoo-pwa-v10';
 const PRECACHE_ASSETS = [
   '/',
   '/buyer',
@@ -47,10 +47,12 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  // Skip non-GET, API calls, and APK binary downloads (prevents repeated download loops on mobile browsers)
+  // Skip non-GET, external origins, restricted control/health paths, API calls, and APK binary downloads
   if (
     req.method !== 'GET' ||
+    url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
+    url.pathname === '/health' ||
     url.pathname.endsWith('.apk') ||
     url.pathname.includes('/download/')
   ) {

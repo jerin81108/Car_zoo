@@ -4,3 +4,7 @@ firebase-admin>=6.5.0
 Pillow>=10.0.0
 Werkzeug>=3.0.0
 waitress>=3.0.0
+razorpay>=2.0.0
+python-dotenv>=1.0.0
+argon2-cffi>=23.1.0
+pyotp>=2.9.0

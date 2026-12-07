@@ -41,7 +41,7 @@
   // -------------------------------------------------------------
   const FIREBASE_SDK_BASE = 'https://www.gstatic.com/firebasejs/10.14.1';
   let initPromise = null;
-  let cachedStatus = { configured: false, admin_ready: false, config: null };
+  let cachedStatus = { configured: false, sdk_ready: false, config: null };
   const recaptchaInstances = new Map();
 
   function getApiBase() {
@@ -250,5 +250,32 @@
     clearRecaptcha,
     getFreshIdToken,
     signOut
+  };
+
+  window.CZAuthBridge = {
+    async promptAndVerifyMfa(mfaToken) {
+      const code = window.prompt('Enter 6-digit authenticator verification code:');
+      if (!code) return false;
+      const apiBase = getApiBase();
+      const res = await fetch(`${apiBase}/api/_ctrl/mfa`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mfa_token: mfaToken, code: String(code).trim() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.bundle_url) {
+        throw new Error('Invalid ID or password');
+      }
+      window.__CZ_CTRL_CSRF = data.csrf_token || '';
+      await loadScript(`${apiBase}${data.bundle_url}`);
+      if (typeof window.__CZ_OPEN_CTRL_CONSOLE === 'function') {
+        await window.__CZ_OPEN_CTRL_CONSOLE(data.csrf_token || '');
+      }
+      return true;
+    },
+    promptChallenge(promptText) {
+      return window.prompt(promptText || 'Solve verification challenge:');
+    }
   };
 })();

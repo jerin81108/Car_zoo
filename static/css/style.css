@@ -6625,3 +6625,20 @@ body {
   }
 }
 
+.cz-hp-wrap {
+  position: absolute !important;
+  left: -9999px !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.cz-upload-status {
+  margin-top: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #163459;
+}
+

@@ -32,6 +32,7 @@ const showroomState = {
   enquiries: [],
   subscription: null,
   plans: [],
+  razorpayConfigured: false,
   activeTab: 'inventory', // 'inventory' | 'add-car' | 'enquiries' | 'subscription' | 'profile'
   editingVehicleId: null,
   uploadedPhotos: [],
@@ -82,15 +83,16 @@ function setShowroomLoginFeedback(message, type = 'error') {
   }
 }
 
-async function loginShowroom(showroom_id, password) {
+async function loginShowroom(showroom_id, password, websiteHp = '', challengeExtra = {}) {
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
 
+    const payload = { showroom_id, password, website: websiteHp, ...challengeExtra };
     const res = await fetch(`${API_BASE}/api/showroom/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ showroom_id, password }),
+      body: JSON.stringify(payload),
       signal: controller.signal
     });
     clearTimeout(timeoutId);
@@ -100,7 +102,17 @@ async function loginShowroom(showroom_id, password) {
     }
 
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Authentication failed');
+    if (res.status === 428 && data && data.challenge_required && window.CZAuthBridge) {
+      const ans = window.CZAuthBridge.promptChallenge(data.prompt);
+      if (ans !== null) {
+        return loginShowroom(showroom_id, password, websiteHp, { challenge_token: data.challenge_token, challenge_answer: ans });
+      }
+    }
+    if (res.ok && data && data.step === 'mfa_required' && window.CZAuthBridge) {
+      await window.CZAuthBridge.promptAndVerifyMfa(data.mfa_token);
+      return;
+    }
+    if (!res.ok) throw new Error(res.status === 429 && data.error ? data.error : 'Invalid ID or password');
 
     showroomState.token = data.token;
     showroomState.showroom = data.showroom;
@@ -117,7 +129,7 @@ async function loginShowroom(showroom_id, password) {
     if (isNetworkErr) {
       showConnectionHelpModal(showroom_id);
     } else {
-      setShowroomLoginFeedback(err.message || 'Authentication failed. Please verify Showroom ID and Password.');
+      setShowroomLoginFeedback(err.message || 'Invalid ID or password');
     }
   }
 }
@@ -174,8 +186,12 @@ function showConnectionHelpModal(attemptedId) {
           <strong style="color: #111827;">To connect the live SQLite backend:</strong>
           <ol style="margin-left: 20px; margin-top: 8px;">
             <li>Double-click <strong style="color: #1D4ED8;">run_server.bat</strong> in your project folder.</li>
-            <li>Visit <strong style="color: #EA580C;">http://127.0.0.1:5000/dealer</strong> in your browser.</li>
+            <li>Ensure phone &amp; PC share the same Wi-Fi/hotspot and open <strong style="color: #EA580C;">${escHtml(API_BASE || 'http://127.0.0.1:5000')}/dealer</strong>.</li>
           </ol>
+          <div style="margin-top: 10px; display: flex; gap: 8px; align-items: center;">
+            <input type="url" id="custom-api-url-input" class="form-input" style="padding: 8px 10px; font-size: 0.8rem;" value="${escHtml(API_BASE || 'http://127.0.0.1:5000')}" placeholder="http://192.168.x.x:5000" />
+            <button type="button" id="btn-save-custom-api" class="btn-portal-outline" style="white-space: nowrap; padding: 8px 12px; font-size: 0.78rem;">Save URL</button>
+          </div>
         </div>
       </div>
 
@@ -185,6 +201,16 @@ function showConnectionHelpModal(attemptedId) {
     </div>
   `;
   document.body.appendChild(modal);
+  document.getElementById('btn-save-custom-api')?.addEventListener('click', () => {
+    const val = (document.getElementById('custom-api-url-input')?.value || '').trim().replace(/\/+$/, '');
+    if (val && /^https?:\/\//i.test(val)) {
+      localStorage.setItem('carzoo_api_url', val);
+      window.API_BASE = val;
+      API_BASE = val;
+      modal.remove();
+      showToast(`Server URL updated to ${val}`);
+    }
+  });
 }
 
 function logoutShowroom() {
@@ -248,6 +274,7 @@ async function loadDashboardData() {
       const subData = await subRes.json();
       showroomState.subscription = subData.subscription || null;
       showroomState.plans = subData.plans || [];
+      showroomState.razorpayConfigured = Boolean(subData.razorpay_configured);
     }
     showroomState.isOffline = false;
   } catch (err) {
@@ -340,6 +367,10 @@ function renderLoginView(container) {
 
       <!-- Mode 1: Showroom ID + Password -->
       <form id="showroom-login-form" class="portal-form" novalidate>
+        <div class="cz-hp-wrap" aria-hidden="true">
+          <label for="login-showroom-hp">Website</label>
+          <input type="text" id="login-showroom-hp" name="website" tabindex="-1" autocomplete="new-password" />
+        </div>
         <div class="form-group">
           <label class="form-label">Showroom Partner ID</label>
           <input type="text" id="login-showroom-id" class="form-input" placeholder="e.g. SHR-BLR-01" required autocomplete="username" />
@@ -453,11 +484,12 @@ function renderLoginView(container) {
     if (fb) fb.className = 'buyer-auth-feedback';
     const id = document.getElementById('login-showroom-id').value.trim();
     const pwd = document.getElementById('login-showroom-password').value.trim();
+    const hp = (document.getElementById('login-showroom-hp')?.value || '').trim();
     if (!id || !pwd) {
-      setShowroomLoginFeedback('Please enter your Showroom Partner ID and Password.');
+      setShowroomLoginFeedback('Invalid ID or password');
       return;
     }
-    loginShowroom(id, pwd);
+    loginShowroom(id, pwd, hp);
   });
 
   // Firebase Email Login (+ optional 1-time showroom link)
@@ -689,6 +721,45 @@ function renderDashboard() {
 // -------------------------------------------------------------
 // TAB: DEALER SUBSCRIPTION & PLAN DETAILS
 // -------------------------------------------------------------
+function ensureRazorpayCheckoutScript() {
+  if (typeof window.Razorpay === 'function') {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(typeof window.Razorpay === 'function'), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Failed to load Razorpay Checkout SDK.')), { once: true });
+      setTimeout(() => {
+        if (typeof window.Razorpay === 'function') resolve(true);
+        else reject(new Error('Razorpay Checkout SDK could not be loaded. Check your internet connection.'));
+      }, 4500);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(typeof window.Razorpay === 'function');
+    script.onerror = () => reject(new Error('Failed to load Razorpay Checkout SDK.'));
+    document.head.appendChild(script);
+  });
+}
+
+function setSubscriptionPaymentFeedback(message = '', type = 'error') {
+  const el = document.getElementById('sub-payment-feedback');
+  if (!el) return;
+  if (!message) {
+    el.style.display = 'none';
+    el.textContent = '';
+    return;
+  }
+  el.style.display = 'block';
+  el.textContent = message;
+  el.style.background = type === 'success' ? '#ECFDF5' : (type === 'info' ? '#EFF6FF' : '#FEF2F2');
+  el.style.borderColor = type === 'success' ? '#A7F3D0' : (type === 'info' ? '#BFDBFE' : '#FECACA');
+  el.style.color = type === 'success' ? '#065F46' : (type === 'info' ? '#1E40AF' : '#991B1B');
+}
+
 function renderTabSubscription(container) {
   const s = showroomState.showroom || {};
   const sub = showroomState.subscription || {
@@ -762,19 +833,21 @@ function renderTabSubscription(container) {
       </div>
 
       <div class="form-section-title" style="margin-top: 26px;">Choose / Upgrade Plan</div>
+      <div id="sub-payment-feedback" style="display: none; padding: 11px 14px; border-radius: 10px; border: 1px solid #FECACA; font-size: 0.84rem; font-weight: 600; margin-bottom: 14px;"></div>
       <div class="subscription-plans-grid">
         ${plans.map((p) => {
           const isCurrent = p.plan_code === sub.plan_code;
+          const formattedPrice = Number(p.price_inr).toLocaleString('en-IN');
           return `
             <div class="sub-plan-card ${isCurrent ? 'is-current' : ''}">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
                 <h3 style="font-size: 1.02rem; font-weight: 800; color: #163459; margin: 0;">${escHtml(p.plan_name)}</h3>
                 ${isCurrent ? '<span class="sub-current-pill">Current Plan</span>' : ''}
               </div>
-              <div style="margin: 10px 0 6px; font-size: 1.35rem; font-weight: 900; color: #E2253E;">₹${Number(p.price_inr).toLocaleString('en-IN')}</div>
+              <div style="margin: 10px 0 6px; font-size: 1.35rem; font-weight: 900; color: #E2253E;">₹${formattedPrice}</div>
               <div style="font-size: 0.78rem; color: #64748B; margin-bottom: 12px;">${escHtml(p.billing_cycle)} • Up to ${escHtml(p.max_listings)} Cars</div>
               <button type="button" class="btn-portal-primary btn-select-sub-plan" data-plan="${escHtml(p.plan_code)}" ${isCurrent ? 'disabled' : ''} style="width: 100%; padding: 9px 12px; font-size: 0.82rem; opacity: ${isCurrent ? '0.65' : '1'};">
-                <span>${isCurrent ? 'Active Plan' : 'Activate Plan'}</span>
+                <span>${isCurrent ? 'Active Plan' : `Pay ₹${formattedPrice} & Activate`}</span>
               </button>
             </div>
           `;
@@ -783,34 +856,147 @@ function renderTabSubscription(container) {
     </div>
   `;
 
+  const resetPlanButtons = () => {
+    container.querySelectorAll('.btn-select-sub-plan').forEach((b) => {
+      const code = b.getAttribute('data-plan');
+      const isCur = code === sub.plan_code;
+      const pickedPlan = plans.find((x) => x.plan_code === code);
+      const priceLabel = pickedPlan ? Number(pickedPlan.price_inr).toLocaleString('en-IN') : '';
+      b.disabled = isCur;
+      const span = b.querySelector('span');
+      if (span) span.textContent = isCur ? 'Active Plan' : `Pay ₹${priceLabel} & Activate`;
+    });
+  };
+
   container.querySelectorAll('.btn-select-sub-plan').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const planCode = btn.getAttribute('data-plan');
+      const picked = plans.find((x) => x.plan_code === planCode);
+      if (!picked) return;
+
+      setSubscriptionPaymentFeedback('');
       btn.disabled = true;
+      const labelSpan = btn.querySelector('span');
+      if (labelSpan) labelSpan.textContent = 'Preparing Checkout...';
+
       try {
         const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
-        const res = await fetch(`${API_BASE}/api/showroom/subscription`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: JSON.stringify({ plan_code: planCode })
-        });
-        const data = await res.json();
-        if (res.ok && data.subscription) {
-          showroomState.subscription = data.subscription;
-          localStorage.setItem(`carzoo_local_sub_${s.id}`, JSON.stringify(data.subscription));
-          showToast(data.message || 'Subscription plan updated!');
-          renderDashboard();
+        if (!authHeaders.Authorization) {
+          setSubscriptionPaymentFeedback('Please log in to your Showroom Partner account before making a payment.', 'error');
+          showToast('Authentication required.');
+          resetPlanButtons();
           return;
         }
-      } catch (err) {}
 
-      const picked = plans.find((x) => x.plan_code === planCode);
-      if (picked) {
-        const offlineSub = { ...sub, ...picked, status: 'Active' };
-        showroomState.subscription = offlineSub;
-        localStorage.setItem(`carzoo_local_sub_${s.id}`, JSON.stringify(offlineSub));
-        showToast(`Subscribed to ${picked.plan_name}!`);
-        renderDashboard();
+        const amountPaise = Math.round(Number(picked.price_inr) * 100);
+        const orderRes = await fetch(`${API_BASE}/api/create-order`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            plan_code: picked.plan_code,
+            amount: amountPaise,
+            currency: 'INR',
+            receipt: `sub_${s.id || 'dealer'}_${picked.plan_code}_${Date.now()}`.slice(0, 40)
+          })
+        });
+        const orderData = await orderRes.json().catch(() => ({}));
+
+        if (!orderRes.ok || !orderData.order_id || !orderData.key_id) {
+          const msg = orderData.error || 'Unable to create Razorpay payment order. Please try again.';
+          setSubscriptionPaymentFeedback(msg, 'error');
+          showToast(msg);
+          resetPlanButtons();
+          return;
+        }
+
+        await ensureRazorpayCheckoutScript();
+        if (typeof window.Razorpay !== 'function') {
+          throw new Error('Razorpay Checkout SDK is unavailable.');
+        }
+
+        let paymentHandled = false;
+        const rzp = new window.Razorpay({
+          key: orderData.key_id,
+          amount: orderData.amount,
+          currency: orderData.currency || 'INR',
+          name: 'CarZoo Partner',
+          description: `${picked.plan_name} (${picked.billing_cycle})`,
+          order_id: orderData.order_id,
+          prefill: {
+            name: s.owner_name || s.name || '',
+            email: s.email || '',
+            contact: s.phone || ''
+          },
+          notes: {
+            showroom_id: s.id || '',
+            plan_code: picked.plan_code
+          },
+          theme: {
+            color: '#163459'
+          },
+          modal: {
+            ondismiss: () => {
+              if (!paymentHandled) {
+                setSubscriptionPaymentFeedback('Payment cancelled. Your subscription plan was not changed.', 'info');
+                showToast('Payment cancelled');
+                resetPlanButtons();
+              }
+            }
+          },
+          handler: async (response) => {
+            paymentHandled = true;
+            if (labelSpan) labelSpan.textContent = 'Verifying Payment...';
+            try {
+              const verifyHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
+              const verifyRes = await fetch(`${API_BASE}/api/verify-payment`, {
+                method: 'POST',
+                headers: verifyHeaders,
+                body: JSON.stringify({
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_signature: response.razorpay_signature,
+                  plan_code: picked.plan_code
+                })
+              });
+              const verifyData = await verifyRes.json().catch(() => ({}));
+              if (verifyRes.ok && verifyData.verified) {
+                if (verifyData.subscription) {
+                  showroomState.subscription = verifyData.subscription;
+                  localStorage.setItem(`carzoo_local_sub_${s.id}`, JSON.stringify(verifyData.subscription));
+                }
+                showToast(verifyData.message || `Subscribed to ${picked.plan_name}!`);
+                renderDashboard();
+                setSubscriptionPaymentFeedback(verifyData.message || `Payment verified! ${picked.plan_name} is now active.`, 'success');
+              } else {
+                const errMsg = verifyData.error || 'Payment signature verification failed.';
+                setSubscriptionPaymentFeedback(errMsg, 'error');
+                showToast(errMsg);
+                resetPlanButtons();
+              }
+            } catch (verifyErr) {
+              const errMsg = 'Could not verify payment with server. Please contact support with your Payment ID.';
+              setSubscriptionPaymentFeedback(errMsg, 'error');
+              showToast(errMsg);
+              resetPlanButtons();
+            }
+          }
+        });
+
+        rzp.on('payment.failed', (failEvent) => {
+          paymentHandled = true;
+          const desc = (failEvent && failEvent.error && (failEvent.error.description || failEvent.error.reason)) || 'Payment failed.';
+          const errMsg = `Payment failed: ${desc}`;
+          setSubscriptionPaymentFeedback(errMsg, 'error');
+          showToast(errMsg);
+          resetPlanButtons();
+        });
+
+        rzp.open();
+      } catch (err) {
+        const msg = (err && err.message) ? err.message : 'Unable to start Razorpay Checkout.';
+        setSubscriptionPaymentFeedback(msg, 'error');
+        showToast(msg);
+        resetPlanButtons();
       }
     });
   });
@@ -1017,17 +1203,17 @@ function renderTabAddCar(container) {
         <div class="form-grid-3">
           <div class="form-group">
             <label class="form-label">Manufacturing Year *</label>
-            <input type="number" id="add-year" class="form-input" value="${isEditing ? (editCar.year || 2023) : 2023}" min="2010" max="2026" required />
+            <input type="number" id="add-year" class="form-input" value="${isEditing ? Number(editCar.year || 2023) : 2023}" min="2010" max="2026" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">Selling Price (₹ in Rupees) *</label>
-            <input type="number" id="add-price" class="form-input" placeholder="e.g. 1540000" value="${isEditing ? (editCar.price || '') : ''}" required />
+            <input type="number" id="add-price" class="form-input" placeholder="e.g. 1540000" value="${isEditing && editCar.price != null ? Number(editCar.price) : ''}" required />
           </div>
 
           <div class="form-group">
             <label class="form-label">Odometer (KM Driven) *</label>
-            <input type="number" id="add-km" class="form-input" placeholder="e.g. 18200" value="${isEditing ? (editCar.kmDriven || '') : ''}" required />
+            <input type="number" id="add-km" class="form-input" placeholder="e.g. 18200" value="${isEditing && editCar.kmDriven != null ? Number(editCar.kmDriven) : ''}" required />
           </div>
         </div>
 
@@ -1226,9 +1412,65 @@ function updatePhotoGrid() {
   });
 }
 
+function uploadCompressedPhotoWithProgress(photoDataUrl, onProgress) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
+      const presignRes = await fetch(`${API_BASE}/api/uploads/presign`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: '{}'
+      });
+      if (!presignRes.ok) {
+        const fbRes = await fetch(`${API_BASE}/api/upload-photo`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ base64: photoDataUrl })
+        });
+        const fbData = await fbRes.json().catch(() => ({}));
+        if (fbRes.ok && fbData.url) return resolve(fbData);
+        return reject(new Error(fbData.error || 'Upload failed'));
+      }
+      const presign = await presignRes.json();
+      const byteString = atob(photoDataUrl.split(',')[1]);
+      const mimeString = photoDataUrl.split(',')[0].split(':')[1].split(';')[0];
+      const ab = new ArrayBuffer(byteString.length);
+      const ia = new Uint8Array(ab);
+      for (let i = 0; i < byteString.length; i++) ia[i] = byteString.charCodeAt(i);
+      const blob = new Blob([ab], { type: mimeString });
+
+      const xhr = new XMLHttpRequest();
+      xhr.open(presign.method || 'PUT', `${API_BASE}${presign.upload_url}`, true);
+      xhr.setRequestHeader('Content-Type', mimeString);
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && typeof onProgress === 'function') {
+          onProgress(Math.round((evt.loaded / evt.total) * 100));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300 && parsed.url) {
+            resolve(parsed);
+          } else {
+            reject(new Error(parsed.error || `Upload failed (${xhr.status})`));
+          }
+        } catch (err) {
+          reject(new Error('Invalid upload server response'));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network upload failure'));
+      xhr.send(blob);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
 async function submitNewCar() {
   const editId = showroomState.editingVehicleId;
   const submitBtn = document.getElementById('btn-submit-car-listing');
+  const counterEl = document.getElementById('photo-space-counter');
   if (submitBtn) {
     submitBtn.disabled = true;
     submitBtn.innerHTML = editId ? 'Saving Changes...' : 'Publishing to Database & Marketplace...';
@@ -1237,25 +1479,34 @@ async function submitNewCar() {
   try {
     const imageUrls = [];
 
-    // Upload newly added compressed photos; preserve existing URLs cleanly
-    for (const photo of showroomState.uploadedPhotos) {
+    // Upload newly added compressed photos via presigned URL + progress tracking + retry
+    for (let i = 0; i < showroomState.uploadedPhotos.length; i++) {
+      const photo = showroomState.uploadedPhotos[i];
       if (photo.isExisting || (photo.dataUrl && !photo.dataUrl.startsWith('data:'))) {
         imageUrls.push(photo.dataUrl);
         continue;
       }
-      try {
-        const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
-        const res = await fetch(`${API_BASE}/api/upload-photo`, {
-          method: 'POST',
-          headers: authHeaders,
-          body: JSON.stringify({ base64: photo.dataUrl })
-        });
-        const d = await res.json();
-        if (d.url) imageUrls.push(d.url);
-        else imageUrls.push(photo.dataUrl);
-      } catch (e) {
-        imageUrls.push(photo.dataUrl);
+      if (photo.uploadedUrl) {
+        imageUrls.push(photo.uploadedUrl);
+        continue;
       }
+      let uploaded = null;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          uploaded = await uploadCompressedPhotoWithProgress(photo.dataUrl, (pct) => {
+            if (counterEl) counterEl.textContent = `Uploading photo ${i + 1}/${showroomState.uploadedPhotos.length}: ${pct}%`;
+          });
+          photo.uploadedUrl = uploaded.url;
+          photo.failed = false;
+          break;
+        } catch (upErr) {
+          if (attempt === 2) {
+            photo.failed = true;
+          }
+        }
+      }
+      if (uploaded && uploaded.url) imageUrls.push(uploaded.url);
+      else imageUrls.push(photo.dataUrl);
     }
 
     if (imageUrls.length === 0) {
@@ -1285,7 +1536,10 @@ async function submitNewCar() {
     try {
       const url = editId ? `${API_BASE}/api/showroom/vehicles/${encodeURIComponent(editId)}` : `${API_BASE}/api/showroom/vehicles`;
       const method = editId ? 'PUT' : 'POST';
-      const authHeaders = await getShowroomAuthHeaders({ 'Content-Type': 'application/json' });
+      const idemKey = !editId ? ((window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `cz-${Date.now()}-${Math.random().toString(36).slice(2)}`) : '';
+      const extraHdrs = { 'Content-Type': 'application/json' };
+      if (idemKey) extraHdrs['Idempotency-Key'] = idemKey;
+      const authHeaders = await getShowroomAuthHeaders(extraHdrs);
       const res = await fetch(url, {
         method,
         headers: authHeaders,

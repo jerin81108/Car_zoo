@@ -1849,18 +1849,15 @@ function wireBuyerLoginForm() {
 
       const idEl = document.getElementById('buyer-signin-identifier');
       const pwEl = document.getElementById('buyer-signin-password');
+      const hpEl = document.getElementById('buyer-login-hp');
       const identifier = (idEl?.value || '').trim();
       const password = (pwEl?.value || '').trim();
+      const websiteHp = (hpEl?.value || '').trim();
       const btn = document.getElementById('btn-buyer-login-submit');
 
-      if (!identifier || !identifier.includes('@')) {
-        showBuyerAuthFeedback('Please enter your registered Email Address (or use the Phone OTP tab).');
+      if (!identifier || !password) {
+        showBuyerAuthFeedback('Invalid ID or password');
         idEl?.focus();
-        return;
-      }
-      if (password.length < 6) {
-        showBuyerAuthFeedback('Please enter your password (at least 6 characters).');
-        pwEl?.focus();
         return;
       }
 
@@ -1871,7 +1868,7 @@ function wireBuyerLoginForm() {
 
       try {
         if (window.CZFirebase) await window.CZFirebase.init();
-        if (window.CZFirebase && window.CZFirebase.isConfigured()) {
+        if (window.CZFirebase && window.CZFirebase.isConfigured() && identifier.includes('@')) {
           const fbRes = await window.CZFirebase.signInWithEmail(identifier, password);
           if (!fbRes.emailVerified) {
             pendingFirebaseIdToken = fbRes.idToken;
@@ -1893,17 +1890,30 @@ function wireBuyerLoginForm() {
             switchBuyerAuthMode('complete-profile', true);
             return;
           }
-          showBuyerAuthFeedback((data && data.error) || 'Could not sign in with Firebase.');
+          showBuyerAuthFeedback('Invalid ID or password');
         } else {
-          const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/login`, { identifier, password });
+          let payload = { identifier, password, website: websiteHp };
+          let { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/login`, payload);
+          if (res.status === 428 && data && data.challenge_required && window.CZAuthBridge) {
+            const ans = window.CZAuthBridge.promptChallenge(data.prompt);
+            if (ans !== null) {
+              payload.challenge_token = data.challenge_token;
+              payload.challenge_answer = ans;
+              ({ res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/login`, payload));
+            }
+          }
+          if (res.ok && data && data.step === 'mfa_required' && window.CZAuthBridge) {
+            await window.CZAuthBridge.promptAndVerifyMfa(data.mfa_token);
+            return;
+          }
           if (res.ok && data && data.buyer) {
             completeBuyerAuthSuccess(data.buyer, data.token || '');
             return;
           }
-          showBuyerAuthFeedback((data && data.error) || 'Incorrect email or password.');
+          showBuyerAuthFeedback((data && res.status === 429 && data.error) ? data.error : 'Invalid ID or password');
         }
       } catch (err) {
-        showBuyerAuthFeedback(err?.message || 'Unable to sign in. Please check your credentials and connection.');
+        showBuyerAuthFeedback('Invalid ID or password');
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -1977,15 +1987,16 @@ function wireBuyerLoginForm() {
           switchBuyerAuthMode('verify-email', true);
           showBuyerAuthFeedback('Verification email sent! Please verify your inbox.', 'info');
         } else {
-          const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/signup`, { name, phone: digits, email, password });
+          const websiteHp = (document.getElementById('buyer-signup-hp')?.value || '').trim();
+          const { res, data } = await fetchAuthJSON(`${API_BASE}/api/buyer/signup`, { name, phone: digits, email, password, website: websiteHp });
           if (res.ok && data && data.buyer) {
             completeBuyerAuthSuccess(data.buyer, data.token || '');
             return;
           }
-          showBuyerAuthFeedback((data && data.error) || 'Could not create account.');
+          showBuyerAuthFeedback((data && data.message) || "If this is valid, you'll receive an email", 'info');
         }
       } catch (err) {
-        showBuyerAuthFeedback(err?.message || 'Could not create account. Please try again.');
+        showBuyerAuthFeedback("If this is valid, you'll receive an email", 'info');
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -2163,15 +2174,16 @@ function wireBuyerLoginForm() {
 
       try {
         await window.CZFirebase.init();
-        if (!window.CZFirebase.isConfigured()) {
-          showBuyerAuthFeedback('Firebase Web SDK is not configured yet. Use Phone OTP or configure Firebase Web App config.');
-          return;
+        if (window.CZFirebase.isConfigured()) {
+          await window.CZFirebase.sendPasswordReset(email).catch(() => {});
+        } else {
+          await fetchAuthJSON(`${API_BASE}/api/auth/forgot-password`, { email }).catch(() => {});
         }
-        await window.CZFirebase.sendPasswordReset(email);
         switchBuyerAuthMode('login', true);
-        showBuyerAuthFeedback(`Password reset link sent to ${email}. Check your inbox.`, 'info');
+        showBuyerAuthFeedback("If this is valid, you'll receive an email", 'info');
       } catch (err) {
-        showBuyerAuthFeedback(err?.message || 'Could not send password reset email.');
+        switchBuyerAuthMode('login', true);
+        showBuyerAuthFeedback("If this is valid, you'll receive an email", 'info');
       } finally {
         if (btn) {
           btn.disabled = false;

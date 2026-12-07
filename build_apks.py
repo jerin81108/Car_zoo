@@ -9,12 +9,59 @@ import tempfile
 import subprocess
 from PIL import Image
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
+except ImportError:
+    pass
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BASE_APK = os.path.join(BASE_DIR, 'original_base.apk')
 VERSION_FILE = os.path.join(BASE_DIR, 'app_version.json')
 KEYSTORE = os.path.join(BASE_DIR, 'carzoo_release.keystore')
-ANDROID_BUILD_TOOLS = r"C:\Users\bluef\AppData\Local\Android\Sdk\build-tools\35.0.0"
-ANDROID_PLATFORM_JAR = r"C:\Users\bluef\AppData\Local\Android\Sdk\platforms\android-34\android.jar"
+
+
+def _find_android_sdk():
+    for candidate in (
+        os.environ.get('ANDROID_SDK_ROOT', ''),
+        os.environ.get('ANDROID_HOME', ''),
+        os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk'),
+        r"C:\Users\bluef\AppData\Local\Android\Sdk",
+    ):
+        if candidate and os.path.isdir(candidate):
+            return candidate
+    return r"C:\Users\bluef\AppData\Local\Android\Sdk"
+
+
+def _find_latest_build_tools(sdk_root):
+    bt_root = os.path.join(sdk_root, 'build-tools')
+    if os.path.isdir(bt_root):
+        versions = sorted(
+            [d for d in os.listdir(bt_root) if os.path.isdir(os.path.join(bt_root, d))],
+            reverse=True,
+        )
+        if versions:
+            return os.path.join(bt_root, versions[0])
+    return os.path.join(sdk_root, 'build-tools', '35.0.0')
+
+
+def _find_latest_platform_jar(sdk_root):
+    platforms_root = os.path.join(sdk_root, 'platforms')
+    if os.path.isdir(platforms_root):
+        for preferred in ('android-34', 'android-35', 'android-36'):
+            jar = os.path.join(platforms_root, preferred, 'android.jar')
+            if os.path.isfile(jar):
+                return jar
+        for d in sorted(os.listdir(platforms_root), reverse=True):
+            jar = os.path.join(platforms_root, d, 'android.jar')
+            if os.path.isfile(jar):
+                return jar
+    return os.path.join(sdk_root, 'platforms', 'android-34', 'android.jar')
+
+
+_SDK_ROOT = _find_android_sdk()
+ANDROID_BUILD_TOOLS = _find_latest_build_tools(_SDK_ROOT)
+ANDROID_PLATFORM_JAR = _find_latest_platform_jar(_SDK_ROOT)
 ZIPALIGN = os.path.join(ANDROID_BUILD_TOOLS, "zipalign.exe")
 APKSIGNER = os.path.join(ANDROID_BUILD_TOOLS, "apksigner.bat")
 D8_TOOL = os.path.join(ANDROID_BUILD_TOOLS, "d8.bat")
@@ -152,7 +199,116 @@ def reconstruct_axml(axml_data, string_replacements=None, version_code=2):
     new_root_header = struct.pack('<II', 0x00080003, total_size)
     
     rebuilt = new_root_header + new_sp_chunk + rest_data
-    return patch_sdk_versions(rebuilt, target_sdk=34, version_code=version_code)
+    patched = patch_sdk_versions(rebuilt, target_sdk=34, version_code=version_code)
+    return inject_cleartext_traffic_axml(patched)
+
+
+def inject_cleartext_traffic_axml(axml_bytes):
+    """
+    Inject android:usesCleartextTraffic="true" (0x010104ec) on <application> in binary AXML
+    so Capacitor WebView can reach local LAN HTTP servers (http://<LAN-IP>:5000) on Android 9+.
+    """
+    sp_type, sp_size = struct.unpack_from('<II', axml_bytes, 8)
+    string_count, style_count, flags, strings_start, styles_start = struct.unpack_from('<IIIII', axml_bytes, 16)
+    orig_offsets = [struct.unpack_from('<I', axml_bytes, 36 + i * 4)[0] for i in range(string_count)]
+    orig_strings_data_start = 8 + strings_start
+
+    strings = []
+    for off in orig_offsets:
+        p = orig_strings_data_start + off
+        length = struct.unpack_from('<H', axml_bytes, p)[0]
+        strings.append(axml_bytes[p + 2 : p + 2 + length * 2].decode('utf-16le'))
+
+    rm_off = 8 + sp_size
+    rm_type, rm_size = struct.unpack_from('<II', axml_bytes, rm_off)
+    if rm_type != 0x00080180:
+        return axml_bytes
+
+    rm_count = (rm_size - 8) // 4
+    res_ids = [struct.unpack_from('<I', axml_bytes, rm_off + 8 + i * 4)[0] for i in range(rm_count)]
+
+    CLEARTEXT_RES_ID = 0x010104EC
+    if CLEARTEXT_RES_ID in res_ids:
+        ins_idx = res_ids.index(CLEARTEXT_RES_ID)
+        shift_needed = False
+    else:
+        ins_idx = rm_count
+        strings.insert(ins_idx, 'usesCleartextTraffic')
+        res_ids.insert(ins_idx, CLEARTEXT_RES_ID)
+        shift_needed = True
+
+    def shift_idx(val):
+        if shift_needed and val != 0xFFFFFFFF and val >= ins_idx:
+            return val + 1
+        return val
+
+    try:
+        android_ns_idx = strings.index('http://schemas.android.com/apk/res/android')
+    except ValueError:
+        return axml_bytes
+
+    # Walk and update XML chunks
+    xml_out = bytearray()
+    p = rm_off + rm_size
+    while p < len(axml_bytes):
+        ctype, csize = struct.unpack_from('<II', axml_bytes, p)
+        chunk = bytearray(axml_bytes[p : p + csize])
+
+        if ctype in (0x00100100, 0x00100101, 0x00100103):  # START_NS, END_NS, END_ELEMENT
+            ns_v, name_v = struct.unpack_from('<II', chunk, 16)
+            struct.pack_into('<II', chunk, 16, shift_idx(ns_v), shift_idx(name_v))
+        elif ctype == 0x00100104:  # TEXT
+            name_v = struct.unpack_from('<I', chunk, 16)[0]
+            struct.pack_into('<I', chunk, 16, shift_idx(name_v))
+        elif ctype == 0x00100102:  # START_ELEMENT
+            ns_v, name_v = struct.unpack_from('<II', chunk, 16)
+            new_name_v = shift_idx(name_v)
+            struct.pack_into('<II', chunk, 16, shift_idx(ns_v), new_name_v)
+            a_start, a_size, a_count = struct.unpack_from('<HHH', chunk, 24)
+            attr_base = 16 + a_start
+            app_already_has = False
+            insert_pos = a_count
+            for i in range(a_count):
+                ep = attr_base + i * a_size
+                a_ns, a_name, a_raw, vsz, vr0, vtype, vdata = struct.unpack('<IIIHBB I', chunk[ep : ep + 20])
+                new_a_name = shift_idx(a_name)
+                new_vdata = shift_idx(vdata) if vtype == 0x03 else vdata
+                struct.pack_into('<IIIHBB I', chunk, ep, shift_idx(a_ns), new_a_name, shift_idx(a_raw), vsz, vr0, vtype, new_vdata)
+                if new_a_name == ins_idx:
+                    app_already_has = True
+                if new_a_name < len(res_ids) and res_ids[new_a_name] > CLEARTEXT_RES_ID and insert_pos == a_count:
+                    insert_pos = i
+
+            if strings[new_name_v] == 'application' and not app_already_has:
+                new_attr = struct.pack('<IIIHBB I', android_ns_idx, ins_idx, 0xFFFFFFFF, 8, 0, 0x12, 0xFFFFFFFF)
+                byte_pos = attr_base + insert_pos * a_size
+                chunk[byte_pos:byte_pos] = new_attr
+                struct.pack_into('<I', chunk, 4, len(chunk))
+                struct.pack_into('<H', chunk, 28, a_count + 1)
+
+        xml_out.extend(chunk)
+        p += csize
+
+    # Rebuild StringPool
+    new_string_bytes = bytearray()
+    new_offsets = []
+    for s in strings:
+        new_offsets.append(len(new_string_bytes))
+        new_string_bytes += struct.pack('<H', len(s)) + s.encode('utf-16le') + b'\x00\x00'
+    new_strings_start = 28 + len(strings) * 4
+    pad = (4 - ((new_strings_start + len(new_string_bytes)) % 4)) % 4
+    new_string_bytes += b'\x00' * pad
+    new_sp_size = new_strings_start + len(new_string_bytes)
+    new_sp_header = struct.pack('<IIIIIII', 0x001C0001, new_sp_size, len(strings), 0, 0, new_strings_start, 0)
+    new_offsets_bytes = b''.join(struct.pack('<I', o) for o in new_offsets)
+    new_sp_chunk = new_sp_header + new_offsets_bytes + new_string_bytes
+
+    # Rebuild ResourceMap
+    new_rm_size = 8 + len(res_ids) * 4
+    new_rm_chunk = struct.pack('<II', 0x00080180, new_rm_size) + b''.join(struct.pack('<I', r) for r in res_ids)
+
+    total_len = 8 + len(new_sp_chunk) + len(new_rm_chunk) + len(xml_out)
+    return struct.pack('<II', 0x00080003, total_len) + new_sp_chunk + new_rm_chunk + bytes(xml_out)
 
 
 def generate_resized_icons(icon_path, logo_path=None):
@@ -414,9 +570,10 @@ def build_unified_carzoo_apk(target_apk_path):
             manifest_content = f.read()
             overrides['assets/public/manifest.json'] = manifest_content
 
-        # Include all files from static/
+        # Include frontend files from static/ (excluding user uploads)
         static_dir = os.path.join(BASE_DIR, 'static')
         for root, dirs, files in os.walk(static_dir):
+            dirs[:] = [d for d in dirs if d.lower() != 'uploads']
             for file in files:
                 full_path = os.path.join(root, file)
                 rel_path = os.path.relpath(full_path, BASE_DIR).replace('\\', '/')
