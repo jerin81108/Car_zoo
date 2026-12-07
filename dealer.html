@@ -73,11 +73,15 @@
         <span class="badge-pill badge-score">Dealer Onboarding</span>
         <h3 style="font-family: var(--font-display); font-size: 1.5rem; color: #111827; margin-top: 6px;">Apply for Showroom Verification</h3>
         <p style="font-size: 0.82rem; color: var(--text-muted);">
-          Our compliance audit team will verify your physical dealership credentials within 24 hours and issue your official Showroom ID & password.
+          Create your Showroom Login Password below. Once verified, sign in with your issued Showroom Partner ID and your chosen password.
         </p>
       </div>
 
       <form id="onboarding-form" class="portal-form">
+        <div class="cz-hp-wrap" aria-hidden="true">
+          <label for="req-hp">Website</label>
+          <input type="text" id="req-hp" name="website" tabindex="-1" autocomplete="new-password" />
+        </div>
         <div class="form-group">
           <label class="form-label">Showroom Business Name *</label>
           <input type="text" id="req-name" class="form-input" placeholder="e.g. Royal Pre-Owned Cars" required />
@@ -111,6 +115,11 @@
         <div class="form-group">
           <label class="form-label">Trade License / GST Number (Optional)</label>
           <input type="text" id="req-gst" class="form-input" placeholder="e.g. 29AAAAA0000A1Z5" />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="req-password">Create Showroom Login Password *</label>
+          <input type="password" id="req-password" class="form-input" placeholder="Minimum 8 characters" minlength="8" required autocomplete="new-password" />
         </div>
 
         <button type="submit" class="btn-portal-primary" style="margin-top: 10px;">

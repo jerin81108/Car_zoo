@@ -285,7 +285,9 @@
           });
           await loadAllData();
           renderConsole();
-          showNotice(`Approved ${res.showroom_id || id}. Issued one-time temporary password: ${res.temp_password || '(unchanged)'}`);
+          showNotice(res.temp_password
+            ? `Approved ${res.showroom_id || id}. Issued one-time temporary password: ${res.temp_password}`
+            : `Approved ${res.showroom_id || id}. Dealer can log in using this ID and the password created during registration.`);
         } catch (err) { showNotice(err.message, true); }
       });
     });

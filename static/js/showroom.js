@@ -1998,6 +1998,12 @@ window.addEventListener('DOMContentLoaded', () => {
   if (form) {
     form.onsubmit = async (e) => {
       e.preventDefault();
+      const pwd = (document.getElementById('req-password')?.value || '').trim();
+      if (pwd.length < 8) {
+        showToast('Password must be at least 8 characters long.');
+        document.getElementById('req-password')?.focus();
+        return;
+      }
       try {
         const res = await fetch(`${API_BASE}/api/showroom/request-access`, {
           method: 'POST',
@@ -2009,17 +2015,21 @@ window.addEventListener('DOMContentLoaded', () => {
             owner: document.getElementById('req-owner').value.trim(),
             phone: document.getElementById('req-phone').value.trim(),
             email: document.getElementById('req-email').value.trim(),
-            gst: document.getElementById('req-gst').value.trim()
+            gst: document.getElementById('req-gst').value.trim(),
+            password: pwd,
+            website: (document.getElementById('req-hp')?.value || '').trim()
           })
         });
-        const d = await res.json();
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(d.error || 'Could not submit application.');
+          return;
+        }
         alert(d.message || 'Verification application submitted!');
         document.getElementById('onboarding-modal')?.classList.remove('open');
         form.reset();
       } catch (err) {
-        alert('Application saved! CarZoo auditing team will review your dealership credentials.');
-        document.getElementById('onboarding-modal')?.classList.remove('open');
-        form.reset();
+        showToast('Could not connect to server to submit onboarding application.');
       }
     };
   }

@@ -1174,6 +1174,8 @@ def init_db():
         cursor.execute("ALTER TABLE showroom_requests ADD COLUMN decision_reason TEXT;")
     if 'decided_at' not in req_cols:
         cursor.execute("ALTER TABLE showroom_requests ADD COLUMN decided_at TEXT;")
+    if 'password_hash' not in req_cols:
+        cursor.execute("ALTER TABLE showroom_requests ADD COLUMN password_hash TEXT;")
 
     cursor.execute("PRAGMA table_info(buyers);")
     b_cols = {r[1] for r in cursor.fetchall()}
@@ -2033,6 +2035,16 @@ def showroom_request_access():
     New showroom applies for official onboarding verification.
     """
     data = request.get_json() or {}
+    if _check_honeypot(data):
+        conn = get_db()
+        record_security_event(conn, get_client_ip(), get_device_fp(), request.headers.get('User-Agent', ''), request.path, 'honeypot_showroom_request', 4, 'neutral_201')
+        conn.close()
+        return jsonify({
+            'success': True,
+            'request_id': f"REQ-{uuid.uuid4().hex[:6].upper()}",
+            'message': 'Your showroom verification request has been registered.'
+        }), 201
+
     name = _sanitize_text(data.get('name'), 120)
     city = _sanitize_text(data.get('city'), 80)
     address = _sanitize_text(data.get('address'), 250)
@@ -2041,11 +2053,14 @@ def showroom_request_access():
     email = _sanitize_text(data.get('email'), 120)
     gst = _sanitize_text(data.get('gst'), 40)
     proof_doc_url = _sanitize_text(data.get('proof_doc_url'), 500)
+    password = str(data.get('password') or '').strip()
 
     if not name or len(normalize_buyer_phone(phone)) < 10 or not city:
         return jsonify({'error': 'Showroom name, city, and valid 10-digit phone number are required.'}), 400
     if email and not _is_valid_email(email):
         return jsonify({'error': 'Please provide a valid email address.'}), 400
+    if len(password) < 8:
+        return jsonify({'error': 'Please create a Showroom Login Password (minimum 8 characters).'}), 400
     if proof_doc_url and not _is_safe_url(proof_doc_url):
         return jsonify({'error': 'Invalid proof document URL.'}), 400
 
@@ -2053,16 +2068,16 @@ def showroom_request_access():
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("""
-    INSERT INTO showroom_requests (id, showroom_name, city, address, owner_name, phone, email, gst_or_license, proof_doc_url, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending_Vetting', ?);
-    """, (req_id, name, city, address, owner, phone, email, gst, proof_doc_url or f"license:{gst or 'submitted'}", datetime.utcnow().isoformat()))
+    INSERT INTO showroom_requests (id, showroom_name, city, address, owner_name, phone, email, gst_or_license, proof_doc_url, password_hash, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending_Vetting', ?);
+    """, (req_id, name, city, address, owner, phone, email, gst, proof_doc_url or f"license:{gst or 'submitted'}", hash_password(password), datetime.utcnow().isoformat()))
     conn.commit()
     conn.close()
 
     return jsonify({
         'success': True,
         'request_id': req_id,
-        'message': 'Your showroom verification request has been registered. Our audit team will inspect your credentials within 24 hours and issue your official Showroom ID & Password.'
+        'message': f"Application {req_id} submitted! Once verified, log in with your issued Showroom Partner ID and the password you created."
     }), 201
 
 # -------------------------------------------------------------
@@ -3605,13 +3620,15 @@ def ctrl_decide_request(req_id):
         return jsonify({'success': True, 'status': 'Rejected'})
 
     new_sid = f"SHR-{uuid.uuid4().hex[:5].upper()}"
-    temp_pw = f"Cz#{secrets.token_urlsafe(9)}"
+    chosen_hash = row['password_hash'] if ('password_hash' in row.keys() and row['password_hash']) else None
+    temp_pw = None if chosen_hash else f"Cz#{secrets.token_urlsafe(9)}"
+    final_hash = chosen_hash or hash_password(temp_pw)
     conn.execute(
         """
         INSERT INTO showrooms (id, name, city, state, address, phone, whatsapp, email, password_hash, verified, status, created_at)
         VALUES (?, ?, ?, 'India', ?, ?, ?, ?, ?, 1, 'Active', ?);
         """,
-        (new_sid, row['showroom_name'], row['city'], row['address'], row['phone'], row['phone'], row['email'], hash_password(temp_pw), now_iso)
+        (new_sid, row['showroom_name'], row['city'], row['address'], row['phone'], row['phone'], row['email'], final_hash, now_iso)
     )
     conn.execute(
         "UPDATE showroom_requests SET status = 'Approved', decision_reason = ?, decided_at = ? WHERE id = ?;",
